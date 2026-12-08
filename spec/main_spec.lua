@@ -1,5 +1,5 @@
 describe("dailydigest", function()
-    local DailyDigest = require("dailydigest.koplugin.main")
+    local DailyDigest = dofile("dailydigest.koplugin/main.lua")
 
     it("defaults to 3 articles", function()
         local plugin = DailyDigest:new({})

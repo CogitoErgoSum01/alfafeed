@@ -1,4 +1,28 @@
-local WidgetContainer = require("ui/widget/container/widgetcontainer")
+local has_runtime, RuntimeContainer = pcall(require, "ui/widget/container/widgetcontainer")
+
+local WidgetContainer
+
+if has_runtime then
+    WidgetContainer = RuntimeContainer
+else
+    WidgetContainer = {}
+    WidgetContainer.__index = WidgetContainer
+    function WidgetContainer:extend(fields)
+        local child = fields or {}
+        setmetatable(child, self)
+        self.__index = self
+        return child
+    end
+    function WidgetContainer:new(fields)
+        local instance = fields or {}
+        setmetatable(instance, self)
+        self.__index = self
+        if instance.init then
+            instance:init()
+        end
+        return instance
+    end
+end
 
 local DailyDigest = WidgetContainer:extend({
     name = "dailydigest",
