@@ -1,0 +1,16 @@
+describe("dailydigest", function()
+    local DailyDigest = require("dailydigest.koplugin.main")
+
+    it("defaults to 3 articles", function()
+        local plugin = DailyDigest:new({})
+        assert.are.equal(3, plugin:getDigestCount())
+    end)
+
+    it("rejects non-positive counts", function()
+        local plugin = DailyDigest:new({})
+        plugin:setDigestCount(0)
+        assert.are.equal(3, plugin:getDigestCount())
+        plugin:setDigestCount(5)
+        assert.are.equal(5, plugin:getDigestCount())
+    end)
+end)

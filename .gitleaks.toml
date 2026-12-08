@@ -1,0 +1,6 @@
+title = "koreader-daily-digest gitleaks config"
+
+[allowlist]
+description = "example placeholders"
+paths = [".env.example"]
+regexes = ['''(?i)(changeme|example\.com|/path/to/your)''']

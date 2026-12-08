@@ -1,0 +1,10 @@
+.env
+*.rock
+luacov.stats.out
+luacov.report.out
+BACKLOG.md
+NEXT_STEPS.md
+.idea/
+.vscode/
+*.log
+.DS_Store
