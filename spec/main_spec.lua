@@ -1,13 +1,13 @@
-describe("dailydigest", function()
-    local DailyDigest = dofile("dailydigest.koplugin/main.lua")
+describe("alfa-news-hub", function()
+    local AlfaNewsHub = dofile("alfa-news-hub.koplugin/main.lua")
 
     it("defaults to 3 articles", function()
-        local plugin = DailyDigest:new({})
+        local plugin = AlfaNewsHub:new({})
         assert.are.equal(3, plugin:getDigestCount())
     end)
 
     it("rejects non-positive counts", function()
-        local plugin = DailyDigest:new({})
+        local plugin = AlfaNewsHub:new({})
         plugin:setDigestCount(0)
         assert.are.equal(3, plugin:getDigestCount())
         plugin:setDigestCount(5)

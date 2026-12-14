@@ -24,27 +24,27 @@ else
     end
 end
 
-local DailyDigest = WidgetContainer:extend({
-    name = "dailydigest",
+local AlfaNewsHub = WidgetContainer:extend({
+    name = "alfa-news-hub",
 })
 
-function DailyDigest:init()
+function AlfaNewsHub:init()
     self.digest_count = 3
     self.sources = {}
 end
 
-function DailyDigest:addSource(source)
+function AlfaNewsHub:addSource(source)
     table.insert(self.sources, source)
 end
 
-function DailyDigest:getDigestCount()
+function AlfaNewsHub:getDigestCount()
     return self.digest_count
 end
 
-function DailyDigest:setDigestCount(n)
+function AlfaNewsHub:setDigestCount(n)
     if type(n) == "number" and n > 0 then
         self.digest_count = math.floor(n)
     end
 end
 
-return DailyDigest
+return AlfaNewsHub
