@@ -1,8 +1,7 @@
 # Overview
 
-Alfa News Hub builds EPUBs from sources as RSS or webpages and you can choose how many articles
-will be fetch per day, you can pick one or all of them to be your early morning read!
+News Hub is an RSS reader for KOReader: fetch feeds, cache articles offline, and read in a full-height, card-based UI.
 
-Flow: fetch sources, select N articles, convert to EPUB, present picker, read.
+Flow: load OPML → fetch feeds → cache thumbnails → list cards (views, filters, order) → open reader (minutes-to-read, font/size, images).
 
-Every source implements the contract in `02-sources-contract.md` so the add-source wizard can onboard new ones without changing the core.
+Every feed is a standard RSS/Atom URL; fetch honors timeout and skips dead feeds so one failure never blocks the list.

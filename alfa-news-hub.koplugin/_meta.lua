@@ -1,6 +1,6 @@
-local AlfaNewsHub = {
+local NewsHub = {
     name = "alfa-news-hub",
-    fullname = "Alfa News Hub",
-    description = "Builds a daily digest of N articles as EPUB.",
+    fullname = "News Hub",
+    description = "RSS reader for KOReader with fetch, article cards, and reading-time estimation.",
 }
-return AlfaNewsHub
+return NewsHub
