@@ -24,13 +24,13 @@ Out: cloud sync, scraping beyond RSS, production feed credentials (via `.env`).
 
 1. Copy `news-hub.koplugin/` into your KOReader plugins folder (see `docs/03-dev-setup.md`).
 2. Copy `.env.example` to `.env`, fill feed values (never commit).
-3. Restart KOReader, open **News Hub** from the main menu (Search → News Hub).
-4. Fetch articles, pick a card, read.
+3. Restart KOReader, open **News reader**, tap **Sync** in its top bar.
+4. Synced articles land in the NewsReader list; tap a card and read.
 
 ## Troubleshooting
 
 Plugin does not show: verify the folder ends in `.koplugin` and sits directly under KOReader's plugins folder, then restart KOReader.
-Empty list: check feed URLs in `quickrss/feeds.opml` or `.env` and network, then fetch again.
+Empty list: check feed URLs in `news-hub/feeds.opml` under the KOReader data dir or `.env` and network, then fetch again.
 Bad formatting: file an issue with the feed URL and expected vs actual rendering.
 
 ## Layout
