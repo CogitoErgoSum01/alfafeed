@@ -28,9 +28,235 @@ local NewsHub = WidgetContainer:extend({
     name = "news-hub",
 })
 
+local MAX_PER_FEED = 20
+
+local function runtime_require(name)
+    local ok, module = pcall(require, name)
+    if ok then
+        return module
+    end
+    return nil
+end
+
+local function xml_unescape(text)
+    if not text then
+        return text
+    end
+    return (text:gsub("&lt;", "<"):gsub("&gt;", ">"):gsub("&quot;", '"')
+        :gsub("&apos;", "'"):gsub("&amp;", "&"):gsub("&#39;", "'"):gsub("&nbsp;", " "))
+end
+
+local function xml_tag(block, tag)
+    local value = block:match("<" .. tag .. "[^>]*>([%s%S]-)</" .. tag .. ">")
+    if not value then
+        return nil
+    end
+    value = value:match("^%s*(.-)%s*$")
+    local cdata = value:match("^<!%[CDATA%[([%s%S]*)%]%]>$")
+    return xml_unescape(cdata or value)
+end
+
 function NewsHub:init()
     self.digest_count = 3
+    self.max_per_feed = MAX_PER_FEED
     self.sources = {}
+    self.cache = {}
+    self.cache_keys = {}
+    self.offline_queue = {}
+    self:load_cache()
+    self:load_opml_sources()
+end
+
+function NewsHub:data_dir()
+    local _ = self
+    local DataStorage = runtime_require("datastorage")
+    if not DataStorage then
+        return nil
+    end
+    local dir = DataStorage:getDataDir() .. "/news-hub"
+    local lfs = runtime_require("libs/libkoreader-lfs")
+    if lfs then
+        lfs.mkdir(dir)
+    end
+    return dir
+end
+
+function NewsHub:cache_file()
+    local dir = self:data_dir()
+    if not dir then
+        return nil
+    end
+    return dir .. "/cache.lua"
+end
+
+function NewsHub:save_cache()
+    local path = self:cache_file()
+    local LuaSettings = runtime_require("luasettings")
+    if not path or not LuaSettings then
+        return false
+    end
+    local settings = LuaSettings:open(path)
+    settings:saveSetting("articles", self.cache)
+    settings:saveSetting("offline_queue", self.offline_queue)
+    settings:saveSetting("digest_count", self.digest_count)
+    settings:flush()
+    return true
+end
+
+function NewsHub:load_cache()
+    local path = self:cache_file()
+    local LuaSettings = runtime_require("luasettings")
+    if not path or not LuaSettings then
+        return
+    end
+    local settings = LuaSettings:open(path)
+    local articles = settings:readSetting("articles")
+    if type(articles) == "table" then
+        self.cache = articles
+        self.cache_keys = {}
+        for _, article in ipairs(self.cache) do
+            local key = self:articleKey(article)
+            if key ~= nil then
+                self.cache_keys[key] = true
+            end
+        end
+    end
+    local queue = settings:readSetting("offline_queue")
+    if type(queue) == "table" then
+        self.offline_queue = queue
+    end
+    local digest_count = settings:readSetting("digest_count")
+    if type(digest_count) == "number" and digest_count > 0 then
+        self.digest_count = math.floor(digest_count)
+    end
+end
+
+function NewsHub:parse_opml(content)
+    local _ = self
+    local feeds = {}
+    if type(content) ~= "string" then
+        return feeds
+    end
+    for tag in content:gmatch("<outline%s+([^>]*)/?>") do
+        local name = tag:match('text%s*=%s*"([^"]*)"') or tag:match("text%s*=%s*'([^']*)'")
+        local url = tag:match('xmlUrl%s*=%s*"([^"]*)"') or tag:match("xmlUrl%s*=%s*'([^']*)'")
+        if url and url ~= "" then
+            table.insert(feeds, { name = xml_unescape(name) or url, url = xml_unescape(url) })
+        end
+    end
+    return feeds
+end
+
+function NewsHub:load_opml_sources()
+    local dir = self:data_dir()
+    if not dir then
+        return 0
+    end
+    local path = dir .. "/feeds.opml"
+    local handle = io.open(path, "r")
+    if not handle then
+        return 0
+    end
+    local content = handle:read("*a")
+    handle:close()
+    local feeds = self:parse_opml(content)
+    for _, feed in ipairs(feeds) do
+        local url = feed.url
+        local name = feed.name
+        self:addSource({
+            name = name,
+            url = url,
+            fetch = function()
+                return self:fetch_feed(url, name)
+            end,
+        })
+    end
+    return #feeds
+end
+
+function NewsHub:fetch_raw(url)
+    local _ = self
+    local ltn12 = runtime_require("ltn12")
+    local https = runtime_require("ssl.https") or runtime_require("socket.http")
+    local socketutil = runtime_require("socketutil")
+    if not ltn12 or not https then
+        return nil
+    end
+    if url:sub(1, 7) ~= "http://" and url:sub(1, 8) ~= "https://" then
+        url = "https://" .. url
+    end
+    local sink = {}
+    if socketutil then
+        socketutil:set_timeout(socketutil.LARGE_BLOCK_TIMEOUT, socketutil.LARGE_TOTAL_TIMEOUT)
+    end
+    local ok, code = https.request({ url = url, sink = ltn12.sink.table(sink) })
+    if socketutil then
+        socketutil:reset_timeout()
+    end
+    if not ok or code ~= 200 then
+        return nil
+    end
+    return table.concat(sink)
+end
+
+function NewsHub:parse_feed(xml, source_name)
+    local _ = self
+    local articles = {}
+    if type(xml) ~= "string" then
+        return articles
+    end
+    for block in xml:gmatch("<item[^>]*>([%s%S]-)</item>") do
+        local link = xml_tag(block, "link")
+        local content = xml_tag(block, "content:encoded") or xml_tag(block, "description")
+        table.insert(articles, {
+            title = xml_tag(block, "title") or "Untitled",
+            url = link,
+            author = xml_tag(block, "dc:creator") or xml_tag(block, "author"),
+            published_at = xml_tag(block, "pubDate") or xml_tag(block, "published"),
+            summary = xml_tag(block, "description"),
+            content_html = content,
+            source = source_name,
+        })
+    end
+    if #articles == 0 then
+        for block in xml:gmatch("<entry[^>]*>([%s%S]-)</entry>") do
+            local link = block:match('<link[^>]*href%s*=%s*"([^"]*)"')
+                or block:match("<link[^>]*href%s*=%s*'([^']*)'") or xml_tag(block, "link")
+            local content = xml_tag(block, "content") or xml_tag(block, "summary")
+            table.insert(articles, {
+                title = xml_tag(block, "title") or "Untitled",
+                url = link,
+                author = xml_tag(block, "author"),
+                published_at = xml_tag(block, "published") or xml_tag(block, "updated"),
+                summary = xml_tag(block, "summary"),
+                content_html = content,
+                source = source_name,
+            })
+        end
+    end
+    return articles
+end
+
+function NewsHub:fetch_feed(url, source_name)
+    local xml = self:fetch_raw(url)
+    if not xml then
+        return {}
+    end
+    local articles = self:parse_feed(xml, source_name)
+    while #articles > self.max_per_feed do
+        table.remove(articles)
+    end
+    return articles
+end
+
+function NewsHub:normalize_article(article)
+    local _ = self
+    if type(article) ~= "table" then
+        return article
+    end
+    article.url = article.url or article.link
+    article.content_html = article.content_html or article.content or article.summary
+    return article
 end
 
 function NewsHub:addSource(source)
@@ -66,6 +292,86 @@ function NewsHub:fetchArticles()
         end
     end
     return articles
+end
+
+function NewsHub:articleKey(article)
+    local _ = self
+    if type(article) ~= "table" then
+        return nil
+    end
+    return article.url or article.link or article.id or article.title
+end
+
+function NewsHub:storeArticle(article)
+    self:normalize_article(article)
+    local key = self:articleKey(article)
+    if key == nil or self.cache_keys[key] then
+        return false
+    end
+    self.cache_keys[key] = true
+    table.insert(self.cache, article)
+    return true
+end
+
+function NewsHub:queueOffline(article)
+    if type(article) == "table" then
+        self:normalize_article(article)
+        table.insert(self.offline_queue, article)
+        self:save_cache()
+    end
+end
+
+function NewsHub:getCachedArticles()
+    local out = {}
+    for i, article in ipairs(self.cache) do
+        out[i] = article
+    end
+    return out
+end
+
+function NewsHub:sync(export_dir)
+    local added_articles = {}
+    local queued = self.offline_queue
+    self.offline_queue = {}
+    for _, article in ipairs(queued) do
+        if self:storeArticle(article) then
+            table.insert(added_articles, article)
+        end
+    end
+    for _, source in ipairs(self.sources) do
+        if source.fetch then
+            local ok, result = pcall(source.fetch)
+            if ok and type(result) == "table" then
+                for _, article in ipairs(result) do
+                    if self:storeArticle(article) then
+                        table.insert(added_articles, article)
+                    end
+                end
+            end
+        end
+    end
+    self:save_cache()
+    local exported = self:export_articles(added_articles, export_dir)
+    return { added = #added_articles, total = #self.cache, exported = exported }
+end
+
+function NewsHub:export_articles(articles, export_dir)
+    local exported = 0
+    for _, article in ipairs(articles) do
+        local path = self:epub_path(article, export_dir)
+        if path and self:buildEPUB({ article }, path) then
+            exported = exported + 1
+        end
+    end
+    return exported
+end
+
+function NewsHub:make_dir(dir)
+    local _ = self
+    local util = runtime_require("util")
+    if util and util.makePath then
+        util.makePath(dir)
+    end
 end
 
 function NewsHub:buildEPUB(articles, output_path)
@@ -119,15 +425,54 @@ function NewsHub:buildEPUB(articles, output_path)
 end
 
 function NewsHub:getPickerItems()
-    local articles = self:fetchArticles()
+    local articles = self.cache
+    if #articles == 0 then
+        articles = self:fetchArticles()
+    end
     local items = {}
     for i, article in ipairs(articles) do
+        local text = article.title or ("Article " .. i)
+        if article.source then
+            text = text .. " — " .. article.source
+        end
         table.insert(items, {
-            text = article.title or ("Article " .. i),
+            text = text,
             article = article,
         })
     end
     return items
+end
+
+function NewsHub:news_dir(export_dir)
+    if export_dir then
+        return (export_dir:gsub("/+$", ""))
+    end
+    if self.export_dir then
+        return (self.export_dir:gsub("/+$", ""))
+    end
+    local DataStorage = runtime_require("datastorage")
+    if not DataStorage then
+        return nil
+    end
+    return DataStorage:getDataDir() .. "/news"
+end
+
+function NewsHub:epub_path(article, export_dir)
+    local base = self:news_dir(export_dir)
+    if not base then
+        return nil
+    end
+    local source = tostring(article.source or "News Hub"):gsub("[/\\]", "-"):match("^%s*(.-)%s*$") or "News Hub"
+    if source == "" then
+        source = "News Hub"
+    end
+    local title = tostring(article.title or "Untitled"):gsub("[/\\]", "-"):match("^%s*(.-)%s*$") or "Untitled"
+    if title == "" then
+        title = "Untitled"
+    end
+    local dir = base .. "/" .. source
+    self:make_dir(dir)
+    return dir .. "/" .. title .. ".epub"
 end
 
 return NewsHub
