@@ -15,6 +15,6 @@ jobs:
       - name: Install luacheck and busted
         run: sudo luarocks install luacheck && sudo luarocks install busted
       - name: Lint
-        run: luacheck alfa-news-hub.koplugin
+        run: luacheck news-hub.koplugin
       - name: Test
         run: busted spec

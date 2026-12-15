@@ -22,7 +22,7 @@ Out: cloud sync, scraping beyond RSS, production feed credentials (via `.env`).
 
 ## Quickstart
 
-1. Copy `alfa-news-hub.koplugin/` into your KOReader plugins folder (see `docs/03-dev-setup.md`).
+1. Copy `news-hub.koplugin/` into your KOReader plugins folder (see `docs/03-dev-setup.md`).
 2. Copy `.env.example` to `.env`, fill feed values (never commit).
 3. Restart KOReader, open **News Hub** from the main menu (Search → News Hub).
 4. Fetch articles, pick a card, read.
@@ -35,5 +35,5 @@ Bad formatting: file an issue with the feed URL and expected vs actual rendering
 
 ## Layout
 
-`alfa-news-hub.koplugin/` Lua plugin, `spec/` busted specs, `docs/` guides, `.github/` CI.
+`news-hub.koplugin/` Lua plugin, `spec/` busted specs, `docs/` guides, `.github/` CI.
 Full spec: `docs/01-overview.md`, source contract: `docs/02-sources-contract.md`, setup: `docs/03-dev-setup.md`.

@@ -24,30 +24,30 @@ else
     end
 end
 
-local AlfaNewsHub = WidgetContainer:extend({
-    name = "alfa-news-hub",
+local NewsHub = WidgetContainer:extend({
+    name = "news-hub",
 })
 
-function AlfaNewsHub:init()
+function NewsHub:init()
     self.digest_count = 3
     self.sources = {}
 end
 
-function AlfaNewsHub:addSource(source)
+function NewsHub:addSource(source)
     table.insert(self.sources, source)
 end
 
-function AlfaNewsHub:getDigestCount()
+function NewsHub:getDigestCount()
     return self.digest_count
 end
 
-function AlfaNewsHub:setDigestCount(n)
+function NewsHub:setDigestCount(n)
     if type(n) == "number" and n > 0 then
         self.digest_count = math.floor(n)
     end
 end
 
-function AlfaNewsHub:fetchArticles()
+function NewsHub:fetchArticles()
     local articles = {}
     for _, source in ipairs(self.sources) do
         if source.fetch then
@@ -68,7 +68,7 @@ function AlfaNewsHub:fetchArticles()
     return articles
 end
 
-function AlfaNewsHub:buildEPUB(articles, output_path)
+function NewsHub:buildEPUB(articles, output_path)
     local _ = self
     local has_archiver, Archiver = pcall(require, "ffi/archiver")
     if has_archiver and Archiver.Writer then
@@ -118,7 +118,7 @@ function AlfaNewsHub:buildEPUB(articles, output_path)
     return false
 end
 
-function AlfaNewsHub:getPickerItems()
+function NewsHub:getPickerItems()
     local articles = self:fetchArticles()
     local items = {}
     for i, article in ipairs(articles) do
@@ -130,4 +130,4 @@ function AlfaNewsHub:getPickerItems()
     return items
 end
 
-return AlfaNewsHub
+return NewsHub
