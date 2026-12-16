@@ -175,6 +175,42 @@ describe("news-hub", function()
         assert.are.equal(1, #written)
     end)
 
+    local function build_epub_entries(articles)
+        local entries = {}
+        local old_archiver = package.loaded["ffi/archiver"]
+        package.loaded["ffi/archiver"] = {
+            Writer = {
+                new = function()
+                    return {
+                        open = function() return true end,
+                        addFileFromMemory = function(_, name, content) entries[name] = content end,
+                        setZipCompression = function() end,
+                        close = function() end,
+                    }
+                end,
+            },
+        }
+        local plugin = NewsHub:new({})
+        local ok, result = pcall(plugin.buildEPUB, plugin, articles, "article.epub")
+        package.loaded["ffi/archiver"] = old_archiver
+        assert.is_true(ok)
+        assert.is_true(result)
+        return entries
+    end
+
+    it("uses the headline as the title of a single-article EPUB", function()
+        local entries = build_epub_entries({ { title = "Fish & Chips" } })
+        assert.is_truthy(entries["OEBPS/content.opf"]:find(">Fish &amp; Chips</dc:title>", 1, true))
+        assert.is_truthy(entries["OEBPS/toc.ncx"]:find("<docTitle><text>Fish &amp; Chips</text>", 1, true))
+        assert.is_truthy(entries["OEBPS/c1.xhtml"]:find("<title>Fish &amp; Chips</title>", 1, true))
+    end)
+
+    it("keeps the Digest title for a multi-article EPUB", function()
+        local entries = build_epub_entries({ { title = "First" }, { title = "Second" } })
+        assert.is_truthy(entries["OEBPS/content.opf"]:find(">Digest</dc:title>", 1, true))
+        assert.is_truthy(entries["OEBPS/toc.ncx"]:find("<docTitle><text>Digest</text>", 1, true))
+    end)
+
     it("sync skips dead sources", function()
         local plugin = NewsHub:new({})
         plugin:addSource({ fetch = function() error("dead") end })
