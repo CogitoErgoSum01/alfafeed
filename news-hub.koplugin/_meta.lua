@@ -1,6 +1,6 @@
 local NewsHub = {
     name = "news-hub",
-    fullname = "News Hub",
+    fullname = "AlfaFeed Sync",
     description = "RSS reader for KOReader with fetch, article cards, and reading-time estimation.",
 }
 return NewsHub
