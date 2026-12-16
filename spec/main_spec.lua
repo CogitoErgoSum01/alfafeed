@@ -1,6 +1,52 @@
 describe("news-hub", function()
     local NewsHub = dofile("news-hub.koplugin/main.lua")
 
+    local http_calls = {}
+    local https_calls = {}
+    local fake_fail = false
+    local fake_body = '<rss><channel><item><title>Fake One</title><link>https://x/fake</link><description>Body</description></item></channel></rss>'
+    local function fake_request(calls)
+        return function(req)
+            table.insert(calls, req.url)
+            if fake_fail then
+                return nil, "connection refused"
+            end
+            req.sink(fake_body)
+            return 1, 200, {}, "HTTP/1.1 200 OK"
+        end
+    end
+    package.preload["socket.http"] = function()
+        return { request = fake_request(http_calls) }
+    end
+    package.preload["ssl.https"] = function()
+        return { request = fake_request(https_calls) }
+    end
+    package.preload["ltn12"] = function()
+        return {
+            sink = {
+                table = function(t)
+                    return function(chunk)
+                        if chunk then
+                            table.insert(t, chunk)
+                        end
+                    end
+                end,
+            },
+        }
+    end
+    package.loaded["socket.http"] = nil
+    package.loaded["ssl.https"] = nil
+    package.loaded["ltn12"] = nil
+    local function reset_calls()
+        while #http_calls > 0 do
+            table.remove(http_calls)
+        end
+        while #https_calls > 0 do
+            table.remove(https_calls)
+        end
+        fake_fail = false
+    end
+
     it("defaults to 3 articles", function()
         local plugin = NewsHub:new({})
         assert.are.equal(3, plugin:getDigestCount())
@@ -136,5 +182,41 @@ describe("news-hub", function()
         local result = plugin:sync()
         assert.are.equal(1, result.added)
         assert.are.equal("OK", plugin:getCachedArticles()[1].title)
+    end)
+
+    it("uses socket.http for http URLs", function()
+        reset_calls()
+        local plugin = NewsHub:new({})
+        local articles = plugin:fetch_feed("http://example.com/feed.xml", "T")
+        assert.are.equal(1, #http_calls)
+        assert.are.equal(0, #https_calls)
+        assert.are.equal(1, #articles)
+        assert.are.equal("Fake One", articles[1].title)
+    end)
+
+    it("uses ssl.https for https URLs", function()
+        reset_calls()
+        local plugin = NewsHub:new({})
+        local articles = plugin:fetch_feed("https://example.com/feed.xml", "T")
+        assert.are.equal(1, #https_calls)
+        assert.are.equal(0, #http_calls)
+        assert.are.equal(1, #articles)
+    end)
+
+    it("sync counts failed sources", function()
+        reset_calls()
+        fake_fail = true
+        local plugin = NewsHub:new({})
+        plugin:addSource({
+            name = "Dead",
+            url = "http://example.com/dead.xml",
+            fetch = function()
+                return plugin:fetch_feed("http://example.com/dead.xml", "Dead")
+            end,
+        })
+        local result = plugin:sync()
+        fake_fail = false
+        assert.are.equal(0, result.added)
+        assert.are.equal(1, result.failed)
     end)
 end)
