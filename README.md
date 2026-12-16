@@ -1,49 +1,62 @@
 # AlfaFeed
 
-> KOReader plugin — fast RSS reader with fetch, article cards, and reading-time.
+AlfaFeed is a KOReader plugin that lets you explore, organize and read your RSS feed news on your e-ink device.
 
-## The Problem and Solution
+## Main features
 
-Problem: reading feeds on e-ink means juggling apps, send-to-Kindle workarounds, and truncated summaries.
-Solution: a KOReader plugin that fetches RSS directly, caches articles offline, and presents them in a clean, full-height reader.
+- **Direct RSS sync**: add feeds by URL or import an OPML subscription file, then tap Sync in the AlfaFeed top bar. Articles download as EPUBs and stay available offline.
+- **Resilient fetching**: every feed is a standard RSS/Atom URL; dead feeds time out and are skipped, so one bad source never blocks the rest of your news.
+- **Three ways to browse**: Folders, List (all files), and Blog cards with thumbnails. Read by source, or scan everything quickly in one list.
+- **View & filters**: filter the list by category or by source folder and clear the filter in one tap. Your last view and filter are remembered.
+- **Reading comfort**: full-height article reader with estimated minutes-to-read, plus KOReader's font, size and spacing settings.
+- **End-of-article navigation**: at the last page, jump to the Previous or Next article, or go back to the AlfaFeed list.
+- **Article actions**: open, delete, or show any article in the file manager.
+- **Works where KOReader works**: e-ink devices (Kindle, Kobo) and desktop KOReader, with the same plugin.
 
-References:
-- KOReader plugin development (structure, `_meta.lua`, WidgetContainer): https://github.com/koreader/koreader/blob/master/frontend/plugin/README.md
-- KOReader plugins registry (patterns to follow): https://github.com/koreader/koreader/wiki/Plugins
+## Screenshots
 
-## Target
+<img src="docs/screenshots/blog-cards.png" alt="Blog cards view: articles with preview text" width="500">
 
-KOReader users who read RSS daily on e-ink (Kindle, Kobo, desktop).
+*Blog cards view: articles with preview text for quick scanning.*
 
-## Scope
+<img src="docs/screenshots/folders.png" alt="Folders view: news sources grouped by category, with article counts" width="500">
 
-In: RSS fetch (OPML), offline cache, thumbnail cards, article reader with font/size/spacing, view modes, minutes-to-read, full-height layout, settings.
-Out: cloud sync, scraping beyond RSS, production feed credentials (via `.env`).
+*Folders view: sources grouped by category, with the active filter noted.*
 
-## Quickstart
+<img src="docs/screenshots/list.png" alt="List view: every article as a title and meta line" width="500">
 
-1. Copy `news-hub.koplugin/` into your KOReader plugins folder (see `docs/03-dev-setup.md`).
-2. Copy `.env.example` to `.env`, fill feed values (never commit).
-3. Restart KOReader, open **AlfaFeed**, tap **Sync** in its top bar.
-4. Synced articles land in the NewsReader list; tap a card and read.
+*List view: all articles as compact title and meta lines.*
+
+
+<img src="docs/screenshots/view-and-filters.png" alt="View and filters dialog: view modes, clear filter, categories and sources" width="500">
+
+*View & filters: switch views and filter by category or source.*
+
+<img src="docs/screenshots/end-of-article.png" alt="End of article dialog: Previous article, Next article, Back to AlfaFeed, Close" width="500">
+
+*End of article: move to the previous or next article, or back to the list.*
+
+## Installation
+
+- The easiest way to install it is via Storefront or ZenPM: search for AlfaFeed and fetch the plugin from there.
+- Alternatively, download the latest release zip from [GitHub Releases](https://github.com/bytesofjose/alfafeed/releases), unzip it, and drop the `alfafeed.koplugin` folder directly into KOReader's `plugins` folder (`koreader/plugins/` on a device, `~/.config/koreader/plugins/` on desktop). Restart KOReader, then open AlfaFeed.
+- Release channels are published on GitHub Releases and visible in Storefront's Versions tab: **Stable** for normal use, **Beta** for wider testing before a stable release, and **Nightly** rebuilt from `main` on every push for testers only.
 
 ## Troubleshooting
 
-Plugin does not show: verify the folder ends in `.koplugin` and sits directly under KOReader's plugins folder, then restart KOReader.
-Empty list: check feed URLs in `news-hub/feeds.opml` under the KOReader data dir or `.env` and network, then fetch again.
-Bad formatting: file an issue with the feed URL and expected vs actual rendering.
+- Plugin does not show: make sure the folder name ends in `.koplugin` and sits directly under KOReader's `plugins` folder, then restart KOReader.
+- Empty list: check your feed URLs and network connection, then tap Sync again.
+- Bad formatting: file an issue with the feed URL and the expected versus actual rendering.
 
-## Layout
+## Contribute
 
-`alfafeed.koplugin/` Lua plugin (reader + sync), `spec/` busted specs, `docs/` guides, `.github/` CI.
-Full spec: `docs/01-overview.md`, source contract: `docs/02-sources-contract.md`, setup: `docs/03-dev-setup.md`.
+Helpful links for dev contributors:
 
-## Releases
+- [Contributing guide](CONTRIBUTING.md): how to run the tests and the contribution rules.
+- [Development setup](docs/03-dev-setup.md): get the plugin running locally in KOReader.
+- [Overview](docs/01-overview.md) and [sources contract](docs/02-sources-contract.md): how AlfaFeed fetches and presents feeds.
+- [KOReader plugin development](https://github.com/koreader/koreader/blob/master/frontend/plugin/README.md): the upstream plugin structure this follows.
+- [KOReader plugins registry](https://github.com/koreader/koreader/wiki/Plugins): patterns from other plugins worth following.
+- Bugs and ideas go through [GitHub Issues](https://github.com/bytesofjose/alfafeed/issues), with templates for bug reports, feature requests and planned tasks.
 
-Channels (also visible in Storefront's Versions tab):
-
-- **Stable** (`v0.1.0` style) — full GitHub release with the Latest badge. Published only when smoke-clean.
-- **Beta** (`v0.1.0-beta.1` style) — GitHub prerelease, for wider testing before stable.
-- **Nightly** — rolling prerelease rebuilt from `main` on every push; assets are always the newest build, version stamped `0.0.0-nightly.YYYYMMDD` inside the zips. Testers only.
-
-Until 1.0 every release is pre-stable by definition. Each plugin's `_meta.lua` version matches its release channel.
+AlfaFeed is free and open source software under the MIT license. See [LICENSE](LICENSE).
