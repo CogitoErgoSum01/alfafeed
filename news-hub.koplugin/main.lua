@@ -473,9 +473,9 @@ function NewsHub:epub_path(article, export_dir)
     if not base then
         return nil
     end
-    local source = tostring(article.source or "News Hub"):gsub("[/\\]", "-"):match("^%s*(.-)%s*$") or "News Hub"
+    local source = tostring(article.source or "AlfaFeed"):gsub("[/\\]", "-"):match("^%s*(.-)%s*$") or "AlfaFeed"
     if source == "" then
-        source = "News Hub"
+        source = "AlfaFeed"
     end
     local title = tostring(article.title or "Untitled"):gsub("[/\\]", "-"):match("^%s*(.-)%s*$") or "Untitled"
     if title == "" then
