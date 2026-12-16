@@ -177,24 +177,32 @@ end
 function NewsHub:fetch_raw(url)
     local _ = self
     local ltn12 = runtime_require("ltn12")
-    local https = runtime_require("ssl.https") or runtime_require("socket.http")
     local socketutil = runtime_require("socketutil")
-    if not ltn12 or not https then
-        return nil
+    if not ltn12 then
+        return nil, "no http client available"
     end
     if url:sub(1, 7) ~= "http://" and url:sub(1, 8) ~= "https://" then
         url = "https://" .. url
+    end
+    local client
+    if url:sub(1, 7) == "http://" then
+        client = runtime_require("socket.http")
+    else
+        client = runtime_require("ssl.https") or runtime_require("socket.http")
+    end
+    if not client then
+        return nil, "no http client available"
     end
     local sink = {}
     if socketutil then
         socketutil:set_timeout(socketutil.LARGE_BLOCK_TIMEOUT, socketutil.LARGE_TOTAL_TIMEOUT)
     end
-    local ok, code = https.request({ url = url, sink = ltn12.sink.table(sink) })
+    local ok, code, _, status = client.request({ url = url, sink = ltn12.sink.table(sink) })
     if socketutil then
         socketutil:reset_timeout()
     end
     if not ok or code ~= 200 then
-        return nil
+        return nil, tostring(status or code or "request failed")
     end
     return table.concat(sink)
 end
@@ -238,9 +246,9 @@ function NewsHub:parse_feed(xml, source_name)
 end
 
 function NewsHub:fetch_feed(url, source_name)
-    local xml = self:fetch_raw(url)
+    local xml, err = self:fetch_raw(url)
     if not xml then
-        return {}
+        return {}, err
     end
     local articles = self:parse_feed(xml, source_name)
     while #articles > self.max_per_feed do
@@ -331,6 +339,7 @@ end
 
 function NewsHub:sync(export_dir)
     local added_articles = {}
+    local failed = 0
     local queued = self.offline_queue
     self.offline_queue = {}
     for _, article in ipairs(queued) do
@@ -340,19 +349,21 @@ function NewsHub:sync(export_dir)
     end
     for _, source in ipairs(self.sources) do
         if source.fetch then
-            local ok, result = pcall(source.fetch)
-            if ok and type(result) == "table" then
+            local ok, result, err = pcall(source.fetch)
+            if ok and type(result) == "table" and err == nil then
                 for _, article in ipairs(result) do
                     if self:storeArticle(article) then
                         table.insert(added_articles, article)
                     end
                 end
+            else
+                failed = failed + 1
             end
         end
     end
     self:save_cache()
     local exported = self:export_articles(added_articles, export_dir)
-    return { added = #added_articles, total = #self.cache, exported = exported }
+    return { added = #added_articles, total = #self.cache, exported = exported, failed = failed }
 end
 
 function NewsHub:export_articles(articles, export_dir)
