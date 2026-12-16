@@ -32,6 +32,6 @@ jobs:
         run: |
           set -euo pipefail
           if ! gh release view nightly --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release create nightly --repo "$GITHUB_REPOSITORY" --prerelease --title "Nightly (rolling)" --notes "Rolling nightly build from main (assets rebuilt on every push; version stamped 0.0.0-nightly.$BUILD_DATE inside the zips). Testers only — not a stable release."
+            gh release create nightly --repo "$GITHUB_REPOSITORY" --prerelease --title "Nightly (rolling)" --notes "Rolling nightly build from main (assets rebuilt on every push; version stamped 0.0.0-nightly.$BUILD_DATE inside the zips). Testers only, not a stable release."
           fi
           gh release upload nightly --repo "$GITHUB_REPOSITORY" --clobber /tmp/news-hub.koplugin-nightly.zip /tmp/newsreader.koplugin-nightly.zip
