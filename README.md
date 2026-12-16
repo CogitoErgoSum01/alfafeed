@@ -37,3 +37,13 @@ Bad formatting: file an issue with the feed URL and expected vs actual rendering
 
 `news-hub.koplugin/` Lua plugin, `spec/` busted specs, `docs/` guides, `.github/` CI.
 Full spec: `docs/01-overview.md`, source contract: `docs/02-sources-contract.md`, setup: `docs/03-dev-setup.md`.
+
+## Releases
+
+Channels (also visible in Storefront's Versions tab):
+
+- **Stable** (`v0.1.0` style) — full GitHub release with the Latest badge. Published only when smoke-clean.
+- **Beta** (`v0.1.0-beta.1` style) — GitHub prerelease, for wider testing before stable.
+- **Nightly** — rolling prerelease rebuilt from `main` on every push; assets are always the newest build, version stamped `0.0.0-nightly.YYYYMMDD` inside the zips. Testers only.
+
+Until 1.0 every release is pre-stable by definition. Each plugin's `_meta.lua` version matches its release channel.
