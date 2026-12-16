@@ -46,6 +46,10 @@ local function xml_unescape(text)
         :gsub("&apos;", "'"):gsub("&amp;", "&"):gsub("&#39;", "'"):gsub("&nbsp;", " "))
 end
 
+local function xml_escape(text)
+    return (text:gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;"))
+end
+
 local function xml_tag(block, tag)
     local value = block:match("<" .. tag .. "[^>]*>([%s%S]-)</" .. tag .. ">")
     if not value then
@@ -391,6 +395,8 @@ function NewsHub:buildEPUB(articles, output_path)
     if has_archiver and Archiver.Writer then
         local writer = Archiver.Writer:new()
         if writer:open(output_path, "zip") then
+            local headline = #articles == 1 and articles[1].title
+            local title = type(headline) == "string" and headline:match("%S") and xml_escape(headline) or "Digest"
             writer:addFileFromMemory("mimetype", "application/epub+zip")
             writer:setZipCompression("deflate")
             local container = '<?xml version="1.0"?>'
@@ -400,7 +406,7 @@ function NewsHub:buildEPUB(articles, output_path)
             writer:addFileFromMemory("META-INF/container.xml", container)
             local opf = '<?xml version="1.0"?><package version="3.0"'
                 .. ' xmlns="http://www.idpf.org/2007/opf"><metadata>'
-                .. '<dc:title xmlns:dc="http://purl.org/dc/elements/1.1/">Digest</dc:title>'
+                .. '<dc:title xmlns:dc="http://purl.org/dc/elements/1.1/">' .. title .. '</dc:title>'
                 .. '</metadata><manifest>'
             for i = 1, #articles do
                 opf = opf .. '<item id="c' .. i .. '" href="c' .. i .. '.xhtml" media-type="application/xhtml+xml"/>'
@@ -413,18 +419,18 @@ function NewsHub:buildEPUB(articles, output_path)
             writer:addFileFromMemory("OEBPS/content.opf", opf)
             local ncx = '<?xml version="1.0"?><ncx xmlns="http://www.daisy.org/z3986/2005/ncx/">'
                 .. '<head><meta name="dtb:uid" content="digest"/></head>'
-                .. '<docTitle><text>Digest</text></docTitle><navMap>'
+                .. '<docTitle><text>' .. title .. '</text></docTitle><navMap>'
             for i, article in ipairs(articles) do
                 ncx = ncx .. '<navPoint id="p' .. i .. '"><navLabel><text>'
-                    .. (article.title or "") .. '</text></navLabel>'
+                    .. xml_escape(article.title or "") .. '</text></navLabel>'
                     .. '<content src="c' .. i .. '.xhtml"/></navPoint>'
             end
             ncx = ncx .. '</navMap></ncx>'
             writer:addFileFromMemory("OEBPS/toc.ncx", ncx)
             for i, article in ipairs(articles) do
                 local html = '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>'
-                    .. (article.title or "") .. '</title></head><body><h1>'
-                    .. (article.title or "") .. '</h1>' .. (article.content_html or "")
+                    .. xml_escape(article.title or "") .. '</title></head><body><h1>'
+                    .. xml_escape(article.title or "") .. '</h1>' .. (article.content_html or "")
                     .. '</body></html>'
                 writer:addFileFromMemory("OEBPS/c" .. i .. ".xhtml", html)
             end
