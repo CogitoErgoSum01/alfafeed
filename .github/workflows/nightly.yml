@@ -16,7 +16,8 @@ jobs:
       - name: Build plugin zips
         run: |
           set -euo pipefail
-          echo "BUILD_DATE=$(date -u +%Y%m%d)" >> "$GITHUB_ENV"
+          export BUILD_DATE=$(date -u +%Y%m%d)
+          echo "BUILD_DATE=$BUILD_DATE" >> "$GITHUB_ENV"
           STAGE=$(mktemp -d)
           cp -r news-hub.koplugin newsreader.koplugin "$STAGE"/
           rm -rf "$STAGE/newsreader.koplugin/tests"
