@@ -760,7 +760,7 @@ function NewsReader:syncNow()
         UIManager:show(loading)
         UIManager:scheduleIn(1, function()
             UIManager:close(loading)
-            local path = DataStorage:getDataDir() .. "/plugins/news-hub.koplugin/main.lua"
+            local path = (self.path and (self.path .. "/sync.lua")) or (DataStorage:getDataDir() .. "/plugins/news-hub.koplugin/main.lua")
             local ok, NewsHub = pcall(dofile, path)
             if not ok or type(NewsHub) ~= "table" then
                 UIManager:show(InfoMessage:new{

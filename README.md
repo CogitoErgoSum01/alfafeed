@@ -35,7 +35,7 @@ Bad formatting: file an issue with the feed URL and expected vs actual rendering
 
 ## Layout
 
-`news-hub.koplugin/` Lua plugin, `spec/` busted specs, `docs/` guides, `.github/` CI.
+`alfafeed.koplugin/` Lua plugin (reader + sync), `spec/` busted specs, `docs/` guides, `.github/` CI.
 Full spec: `docs/01-overview.md`, source contract: `docs/02-sources-contract.md`, setup: `docs/03-dev-setup.md`.
 
 ## Releases

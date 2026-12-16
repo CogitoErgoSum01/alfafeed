@@ -1,5 +1,5 @@
 describe("news-hub", function()
-    local NewsHub = dofile("news-hub.koplugin/main.lua")
+    local NewsHub = dofile("alfafeed.koplugin/sync.lua")
 
     local http_calls = {}
     local https_calls = {}

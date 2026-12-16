@@ -13,25 +13,24 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Build plugin zips
+      - name: Build plugin zip
         run: |
           set -euo pipefail
           export BUILD_DATE=$(date -u +%Y%m%d)
           echo "BUILD_DATE=$BUILD_DATE" >> "$GITHUB_ENV"
           STAGE=$(mktemp -d)
-          cp -r news-hub.koplugin newsreader.koplugin "$STAGE"/
-          rm -rf "$STAGE/newsreader.koplugin/tests"
-          cp LICENSE "$STAGE/news-hub.koplugin/LICENSE"
-          cp LICENSE "$STAGE/newsreader.koplugin/LICENSE"
-          sed -i "s/version = \".*\"/version = \"0.0.0-nightly.$BUILD_DATE\"/" "$STAGE/news-hub.koplugin/_meta.lua" "$STAGE/newsreader.koplugin/_meta.lua"
-          python3 -c "import shutil; shutil.make_archive('/tmp/news-hub.koplugin-nightly','zip','$STAGE','news-hub.koplugin'); shutil.make_archive('/tmp/newsreader.koplugin-nightly','zip','$STAGE','newsreader.koplugin')"
-          ls -la /tmp/*nightly*.zip
+          cp -r alfafeed.koplugin "$STAGE"/
+          rm -rf "$STAGE/alfafeed.koplugin/tests"
+          cp LICENSE "$STAGE/alfafeed.koplugin/LICENSE"
+          sed -i "s/version = \".*\"/version = \"0.0.0-nightly.$BUILD_DATE\"/" "$STAGE/alfafeed.koplugin/_meta.lua"
+          python3 -c "import shutil; shutil.make_archive('/tmp/alfafeed.koplugin-nightly','zip','$STAGE','alfafeed.koplugin')"
+          ls -la /tmp/alfafeed.koplugin-nightly.zip
       - name: Publish rolling nightly release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           if ! gh release view nightly --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release create nightly --repo "$GITHUB_REPOSITORY" --prerelease --title "Nightly (rolling)" --notes "Rolling nightly build from main (assets rebuilt on every push; version stamped 0.0.0-nightly.$BUILD_DATE inside the zips). Testers only, not a stable release."
+            gh release create nightly --repo "$GITHUB_REPOSITORY" --prerelease --title "Nightly (rolling)" --notes "Rolling nightly build from main (assets rebuilt on every push; version stamped 0.0.0-nightly inside the zip). Testers only, not a stable release."
           fi
-          gh release upload nightly --repo "$GITHUB_REPOSITORY" --clobber /tmp/news-hub.koplugin-nightly.zip /tmp/newsreader.koplugin-nightly.zip
+          gh release upload nightly --repo "$GITHUB_REPOSITORY" --clobber /tmp/alfafeed.koplugin-nightly.zip
