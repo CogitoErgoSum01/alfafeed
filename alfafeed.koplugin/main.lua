@@ -333,7 +333,6 @@ local NewsScreen = InputContainer:extend{
     title = "",
     items = nil,
     view_mode = "blog",
-    on_back = nil,
     on_home = nil,
     on_close = nil,
     on_search = nil,
@@ -369,8 +368,6 @@ function NewsScreen:build()
     local left_group = HorizontalGroup:new{
         align = "center",
         HorizontalSpan:new{ width = edge_w },
-        iconBtn("chevron.left", function() if self.on_back then self.on_back() end end),
-        HorizontalSpan:new{ width = gap_w },
         iconBtn("home", function() if self.on_home then self.on_home() end end),
     }
     local right_group = HorizontalGroup:new{
@@ -626,15 +623,6 @@ function AlfaFeed:push(state, render_now)
     if render_now ~= false then self:refresh() end
 end
 
-function AlfaFeed:goBack()
-    if #self.nav_stack <= 1 then
-        self:closeScreen()
-        return
-    end
-    table.remove(self.nav_stack)
-    self:refresh()
-end
-
 function AlfaFeed:goHome()
     self.nav_stack = {}
     self:showSources()
@@ -787,7 +775,6 @@ function AlfaFeed:makeScreen(title, items)
         title = title,
         items = items,
         view_mode = self.view_mode,
-        on_back = function() self:goBack() end,
         on_home = function() self:goHome() end,
         on_close = function() self:closeScreen() end,
         on_search = function() self:openSearch() end,

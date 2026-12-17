@@ -473,6 +473,11 @@ check("alfafeed categories file is read", function()
     return true
 end)
 
+check("back chevron wiring removed", function()
+    expect(AlfaFeed.goBack == nil, "goBack still exists")
+    return true
+end)
+
 print(string.format("passes=%d failures=%d", passes, failures))
 os.execute("rm -rf " .. tmpbase)
 if failures > 0 then os.exit(1) end
