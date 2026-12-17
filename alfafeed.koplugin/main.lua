@@ -607,6 +607,14 @@ function AlfaFeed:closeScreen()
     end
 end
 
+function AlfaFeed:closeSettings()
+    if self.settings_widget then
+        UIManager:close(self.settings_widget)
+        self.settings_widget = nil
+    end
+    self:showSources()
+end
+
 function AlfaFeed:refresh()
     local cur = self.nav_stack[#self.nav_stack]
     if not cur then self:showSources() return end
@@ -870,7 +878,7 @@ function SettingsScreen:build()
         icon = "close",
         width = btn_size,
         height = btn_size,
-        callback = function() UIManager:close(self) end,
+        callback = function() self.show_parent:closeSettings() end,
         show_parent = self,
     }
     local title_widget = TextWidget:new{ text = _("Settings"), face = Font:getFace("cfont", 22) }
@@ -944,27 +952,12 @@ function AlfaFeed:showSettings()
             end,
         })
     end
+    if self.screen_widget then
+        UIManager:close(self.screen_widget)
+        self.screen_widget = nil
+    end
     self.settings_widget = SettingsScreen:new{ items = items, show_parent = self }
     UIManager:show(self.settings_widget)
-    local function repaint_settings()
-        if self.settings_widget == nil then
-            return
-        end
-        local on_stack = false
-        for _, window in ipairs(UIManager._window_stack) do
-            if window.widget == self.settings_widget then
-                on_stack = true
-                break
-            end
-        end
-        if not on_stack then
-            self.settings_widget = nil
-            return
-        end
-        UIManager:setDirty(self.settings_widget, "full")
-        UIManager:scheduleIn(1, repaint_settings)
-    end
-    UIManager:scheduleIn(0.3, repaint_settings)
 end
 
 function AlfaFeed:showSources(keep_stack)

@@ -514,6 +514,7 @@ check("gear opens dedicated settings widget listing seven entries", function()
     expect(inst.settings_widget ~= nil, "settings widget missing")
     expect(inst.settings_widget.covers_fullscreen == true, "settings widget must declare covers_fullscreen")
     expect(contains_widget(inst.settings_widget), "settings widget not on stack")
+    expect(inst.screen_widget == nil, "list screen still open beneath settings")
     expect(#inst.nav_stack == 1, "nav depth changed, depth=" .. #inst.nav_stack)
     local items = inst.settings_widget.items
     expect(items ~= nil and #items == 7, "entries=" .. tostring(items and #items))
@@ -613,6 +614,46 @@ check("device Back on settings screen is unhandled (no onClose handler defined)"
     inst.screen_widget.on_settings()
     local result = press_close_key()
     expect(result == nil, "unexpected Back handling appeared on settings screen")
+    return true
+end)
+
+check("opening settings closes the list screen beneath it", function()
+    UIManager:reset()
+    local inst = new_instance(bfile)
+    inst:showSources()
+    local list_widget = inst.screen_widget
+    inst.screen_widget.on_settings()
+    expect(contains_widget(inst.settings_widget), "settings widget not on stack")
+    expect(not contains_widget(list_widget), "list screen still on stack beneath settings")
+    return true
+end)
+
+check("no periodic repaint scheduled after opening settings", function()
+    UIManager:reset()
+    local inst = new_instance(bfile)
+    inst:showSources()
+    inst.screen_widget.on_settings()
+    local steps = 0
+    while #UIManager._queue > 0 and steps < 20 do
+        UIManager:step()
+        steps = steps + 1
+    end
+    expect(#UIManager._queue == 0, "scheduled tasks never drain after opening settings (periodic repaint loop)")
+    return true
+end)
+
+check("closing settings reopens a fresh list screen", function()
+    UIManager:reset()
+    local inst = new_instance(bfile)
+    inst:showSources()
+    local list_widget = inst.screen_widget
+    inst.screen_widget.on_settings()
+    inst.settings_widget.close_button.callback()
+    UIManager:flush()
+    expect(not contains_widget(inst.settings_widget), "settings still on stack after close tap")
+    expect(inst.screen_widget ~= nil and inst.screen_widget ~= list_widget, "list screen not recreated after settings close")
+    expect(contains_widget(inst.screen_widget), "recreated list screen not on stack")
+    expect(#inst.nav_stack == 1, "nav depth changed on close, depth=" .. #inst.nav_stack)
     return true
 end)
 
