@@ -841,6 +841,38 @@ check("zen plugin tab launch opens list and leave returns without exit", functio
     return true
 end)
 
+check("empty list view builds footer and No items state", function()
+    UIManager:reset()
+    local inst = new_instance(bfile)
+    inst.path = script_dir .. "/.."
+    inst.view_mode = "list"
+    inst:makeScreen("Empty", {})
+    local screen = inst.screen_widget
+    expect(screen ~= nil, "screen missing for empty list view")
+    local rows_group = screen[1][1][3]
+    expect(rows_group[1][1].text == "No items", "empty list view has no No items text")
+    local footer_group = screen[1][1][4][1]
+    expect(footer_group[1].icon == "chevron.left", "empty list view footer left chevron missing")
+    expect(footer_group[5].icon == "chevron.right", "empty list view footer right chevron missing")
+    return true
+end)
+
+check("empty blog view builds footer and No items state", function()
+    UIManager:reset()
+    local inst = new_instance(bfile)
+    inst.path = script_dir .. "/.."
+    inst.view_mode = "blog"
+    inst:makeScreen("Empty", {})
+    local screen = inst.screen_widget
+    expect(screen ~= nil, "screen missing for empty blog view")
+    local rows_group = screen[1][1][3]
+    expect(rows_group[1][1].text == "No items", "empty blog view has no No items text")
+    local footer_group = screen[1][1][4][1]
+    expect(footer_group[1].icon == "chevron.left", "empty blog view footer left chevron missing")
+    expect(footer_group[5].icon == "chevron.right", "empty blog view footer right chevron missing")
+    return true
+end)
+
 print(string.format("passes=%d failures=%d", passes, failures))
 os.execute("rm -rf " .. tmpbase)
 if failures > 0 then os.exit(1) end

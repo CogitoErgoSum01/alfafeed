@@ -416,8 +416,9 @@ function NewsScreen:build()
     local sep = LineWidget:new{ dimen = Geom:new{ w = sw, h = Size.line.medium }, background = Blitbuffer.COLOR_DARK_GRAY }
 
     local row_h = (self.view_mode == "blog") and math.floor(sh * 0.21) or Screen:scaleBySize(58)
-    local footer_h = Size.item.height_default
-    local list_h = sh - top_h - Size.line.medium - Size.padding.small - footer_h
+    local pager_probe = TextWidget:new{ text = "1 / 1", face = Font:getFace("smallinfofont") }
+    local footer_h = math.max(btn_size, pager_probe:getSize().h) + Size.padding.small * 2
+    local list_h = sh - top_bar:getSize().h - sep:getSize().h - footer_h
     local all_items = self.items or {}
     local page_size = math.max(1, math.floor(list_h / row_h))
     local pages = math.max(1, math.ceil(#all_items / page_size))
