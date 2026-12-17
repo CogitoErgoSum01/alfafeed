@@ -800,6 +800,47 @@ check("added source loads without feeds.opml present", function()
     return true
 end)
 
+check("zen plugin tab contract: launch method and menu entry qualify", function()
+    UIManager:reset()
+    local inst = new_instance(bfile)
+    inst.path = script_dir .. "/.."
+    local zen_launch_methods = { "onShow", "show", "open", "launch", "onOpen" }
+    local launch_method
+    for _, method in ipairs(zen_launch_methods) do
+        if type(inst[method]) == "function" and not launch_method then
+            launch_method = method
+        end
+    end
+    expect(launch_method == "open", "no Zen launch method on AlfaFeed instance, got " .. tostring(launch_method))
+    local probe = {}
+    inst:addToMainMenu(probe)
+    local entry = probe.alfafeed
+    expect(entry ~= nil, "main menu probe has no alfafeed entry")
+    expect(entry.text == "AlfaFeed", "menu entry text is not AlfaFeed")
+    expect(type(entry.callback) == "function", "menu entry callback missing")
+    local meta = dofile(script_dir .. "/../_meta.lua")
+    expect(meta.name == "alfafeed", "_meta name is not alfafeed")
+    return true
+end)
+
+check("zen plugin tab launch opens list and leave returns without exit", function()
+    UIManager:reset()
+    local inst = new_instance(bfile)
+    inst.path = script_dir .. "/.."
+    local filemanager_stub = { title = "FileManager" }
+    UIManager:show(filemanager_stub)
+    local launch_ok = pcall(function() inst:open() end)
+    expect(launch_ok, "simulated Zen launch threw")
+    local top = UIManager:getTopmostVisibleWidget()
+    expect(top == inst.screen_widget, "AlfaFeed list screen not on top after launch")
+    expect(inst.screen_widget ~= nil and inst.screen_widget.items ~= nil, "list screen has no items")
+    inst.screen_widget.on_close()
+    UIManager:flush()
+    expect(UIManager:getTopmostVisibleWidget() == filemanager_stub, "leave did not return to previous screen")
+    expect(UIManager.exited == false, "KOReader exited on leave")
+    return true
+end)
+
 print(string.format("passes=%d failures=%d", passes, failures))
 os.execute("rm -rf " .. tmpbase)
 if failures > 0 then os.exit(1) end
