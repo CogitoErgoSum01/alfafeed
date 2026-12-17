@@ -489,6 +489,7 @@ check("gear opens dedicated settings widget listing seven entries", function()
     expect(inst.screen_widget ~= nil and inst.screen_widget.on_settings ~= nil, "settings wiring missing")
     inst.screen_widget.on_settings()
     expect(inst.settings_widget ~= nil, "settings widget missing")
+    expect(inst.settings_widget.covers_fullscreen == true, "settings widget must declare covers_fullscreen")
     expect(contains_widget(inst.settings_widget), "settings widget not on stack")
     expect(#inst.nav_stack == 1, "nav depth changed, depth=" .. #inst.nav_stack)
     local items = inst.settings_widget.items

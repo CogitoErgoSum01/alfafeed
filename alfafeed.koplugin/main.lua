@@ -851,6 +851,7 @@ local SettingsScreen = InputContainer:extend{
     items = nil,
     show_parent = nil,
     close_button = nil,
+    covers_fullscreen = true,
 }
 
 function SettingsScreen:init()
