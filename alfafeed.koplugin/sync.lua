@@ -32,6 +32,18 @@ local AlfaFeedSync = WidgetContainer:extend({
 
 local MAX_PER_FEED = 20
 
+local IMAGE_MAX_BYTES = 2 * 1024 * 1024
+local IMAGE_BLOCK_TIMEOUT = 5
+local IMAGE_TOTAL_TIMEOUT = 15
+local SYNC_CANCELLED = "AlfaFeedSyncCancelled"
+local IMAGE_TMP_DIR_NAME = ".alfafeed-images-tmp"
+local IMAGE_MEDIA_TYPES = {
+    jpg = "image/jpeg",
+    png = "image/png",
+    gif = "image/gif",
+    webp = "image/webp",
+}
+
 local function runtime_require(name)
     local ok, module = pcall(require, name)
     if ok then
@@ -60,6 +72,19 @@ local function xml_tag(block, tag)
     value = value:match("^%s*(.-)%s*$")
     local cdata = value:match("^<!%[CDATA%[([%s%S]*)%]%]>$")
     return xml_unescape(cdata or value)
+end
+
+local function xml_tag_raw(block, tag)
+    local value = block:match("<" .. tag .. "[^>]*>([%s%S]-)</" .. tag .. ">")
+    if not value then
+        return nil
+    end
+    value = value:match("^%s*(.-)%s*$")
+    local cdata = value:match("^<!%[CDATA%[([%s%S]*)%]%]>$")
+    if cdata then
+        return cdata
+    end
+    return value:gsub("&lt;", "<"):gsub("&gt;", ">")
 end
 
 function AlfaFeedSync:init()
@@ -325,12 +350,192 @@ function AlfaFeedSync:add_source(name, url, enabled, fetch_images)
     return true
 end
 
-function AlfaFeedSync:fetch_source_images(source, articles)
+local function image_ext_for(bytes)
+    if bytes:sub(1, 2) == "\255\216" then return "jpg" end
+    if bytes:sub(1, 8) == "\137PNG\13\10\26\10" then return "png" end
+    local gif = bytes:sub(1, 6)
+    if gif == "GIF87a" or gif == "GIF89a" then return "gif" end
+    if bytes:sub(1, 4) == "RIFF" and bytes:sub(9, 4) == "WEBP" then return "webp" end
+    return nil
+end
+
+function AlfaFeedSync:_image_urls(html)
     local _ = self
-    if not source or not articles then
-        return 0
+    local urls = {}
+    local seen = {}
+    for tag in (html or ""):gmatch("<[Ii][Mm][Gg][^>]*>") do
+        local src = tag:match('src%s*=%s*"([^"]+)"') or tag:match("src%s*=%s*'([^']+)'")
+        if src and not seen[src] then
+            seen[src] = true
+            table.insert(urls, src)
+        end
     end
-    return 0
+    return urls
+end
+
+function AlfaFeedSync:_localize_html(html, url_to_local)
+    local _ = self
+    return (html or ""):gsub("<[Ii][Mm][Gg][^>]*>", function(tag)
+        local src = tag:match('src%s*=%s*"([^"]+)"') or tag:match("src%s*=%s*'([^']+)'")
+        local localname = src and url_to_local and url_to_local[src]
+        local alt = xml_unescape(tag:match('alt%s*=%s*"([^"]*)"') or tag:match("alt%s*=%s*'([^']*)'")) or ""
+        if localname then
+            local escaped = alt:gsub("&", "&amp;"):gsub('"', "&quot;"):gsub("<", "&lt;"):gsub(">", "&gt;")
+            if escaped ~= "" then
+                return '<img src="' .. localname .. '" alt="' .. escaped .. '" />'
+            end
+            return '<img src="' .. localname .. '" />'
+        end
+        if alt ~= "" then
+            return xml_escape(alt)
+        end
+        return ""
+    end)
+end
+
+function AlfaFeedSync:_fetch_image_binary(url)
+    local _ = self
+    local ltn12 = runtime_require("ltn12")
+    local socketutil = runtime_require("socketutil")
+    if not ltn12 then
+        return nil, "no http client available"
+    end
+    local client
+    if url:sub(1, 7) == "http://" then
+        client = runtime_require("socket.http")
+    else
+        client = runtime_require("ssl.https") or runtime_require("socket.http")
+    end
+    if not client then
+        return nil, "no http client available"
+    end
+    local sink = {}
+    if socketutil then
+        socketutil:set_timeout(IMAGE_BLOCK_TIMEOUT, IMAGE_TOTAL_TIMEOUT)
+    end
+    local ok, code, _, status = client.request({ url = url, sink = ltn12.sink.table(sink) })
+    if socketutil then
+        socketutil:reset_timeout()
+    end
+    if not ok or code ~= 200 then
+        return nil, tostring(status or code or "request failed")
+    end
+    return table.concat(sink)
+end
+
+function AlfaFeedSync:_image_tmp_dir()
+    if not self._image_tmp_path then
+        self._image_tmp_path = self:news_dir(self._export_dir) .. "/" .. IMAGE_TMP_DIR_NAME
+        self:make_dir(self._image_tmp_path)
+    end
+    return self._image_tmp_path
+end
+
+function AlfaFeedSync:_cleanup_pending_images()
+    if self._image_tmp_path then
+        local lfs = runtime_require("libs/libkoreader-lfs")
+        if lfs and lfs.dir then
+            for name in lfs.dir(self._image_tmp_path) do
+                if name ~= "." and name ~= ".." then
+                    os.remove(self._image_tmp_path .. "/" .. name)
+                end
+            end
+        end
+        os.remove(self._image_tmp_path)
+        self._image_tmp_path = nil
+    end
+    self._pending_images = nil
+    self._image_url_files = nil
+    self._image_seq = nil
+end
+
+function AlfaFeedSync:_report(progress_cb, phase, name, done, total, fetched, failed)
+    local _ = self
+    if progress_cb and progress_cb(phase, name, done, total, fetched, failed) == false then
+        error(SYNC_CANCELLED)
+    end
+end
+
+function AlfaFeedSync:fetch_source_images(source, articles, progress_cb)
+    local counts = { fetched = 0, failed = 0, skipped = 0 }
+    if not source or not articles then
+        return counts
+    end
+    self._pending_images = self._pending_images or {}
+    self._image_url_files = self._image_url_files or {}
+    local logger = runtime_require("logger")
+    for _, article in ipairs(articles) do
+        local pending = {}
+        local by_url = {}
+        local fetched_here = 0
+        local failed_here = 0
+        local urls = self:_image_urls(article.content_html or "")
+        for url_i, raw_url in ipairs(urls) do
+            local download_url = xml_unescape(raw_url) or raw_url
+            if download_url:sub(1, 2) == "//" then
+                download_url = "https:" .. download_url
+            end
+            if download_url:sub(1, 7) ~= "http://" and download_url:sub(1, 8) ~= "https://" then
+                counts.skipped = counts.skipped + 1
+            else
+                local tmp_path = self._image_url_files[download_url]
+                if tmp_path == nil then
+                    local bytes, err = self:_fetch_image_binary(download_url)
+                    local ext = bytes and image_ext_for(bytes)
+                    if not bytes or not ext then
+                        counts.failed = counts.failed + 1
+                        failed_here = failed_here + 1
+                        tmp_path = false
+                        if logger and logger.warn then
+                            logger.warn("AlfaFeed image fetch failed:", download_url, err or "unsupported image data")
+                        end
+                    elseif #bytes > IMAGE_MAX_BYTES then
+                        counts.failed = counts.failed + 1
+                        failed_here = failed_here + 1
+                        tmp_path = false
+                        if logger and logger.warn then
+                            logger.warn("AlfaFeed image fetch failed:", download_url, "over size cap")
+                        end
+                    else
+                        local seq = (self._image_seq or 0) + 1
+                        self._image_seq = seq
+                        tmp_path = self:_image_tmp_dir() .. "/img-" .. seq .. "." .. ext
+                        local fh = io.open(tmp_path, "wb")
+                        if fh then
+                            fh:write(bytes)
+                            fh:close()
+                        else
+                            tmp_path = false
+                        end
+                        if tmp_path then
+                            counts.fetched = counts.fetched + 1
+                        else
+                            counts.failed = counts.failed + 1
+                            failed_here = failed_here + 1
+                            if logger and logger.warn then
+                                logger.warn("AlfaFeed image fetch failed:", download_url, "cannot write temp file")
+                            end
+                        end
+                    end
+                    self._image_url_files[download_url] = tmp_path
+                end
+                if tmp_path and not by_url[raw_url] then
+                    local name = fetched_here .. "." .. tmp_path:match("%.([^.]+)$")
+                    by_url[raw_url] = name
+                    table.insert(pending, { url = raw_url, name = name, path = tmp_path })
+                    fetched_here = fetched_here + 1
+                end
+            end
+            self:_report(progress_cb, "Images", article.title or "", url_i, #urls, fetched_here, failed_here)
+        end
+        if #pending > 0 then
+            local key = self:articleKey(article)
+            if key then
+                self._pending_images[key] = pending
+            end
+        end
+    end
+    return counts
 end
 
 function AlfaFeedSync:fetch_raw(url)
@@ -374,7 +579,7 @@ function AlfaFeedSync:parse_feed(xml, source_name)
     end
     for block in xml:gmatch("<item[^>]*>([%s%S]-)</item>") do
         local link = xml_tag(block, "link")
-        local content = xml_tag(block, "content:encoded") or xml_tag(block, "description")
+        local content = xml_tag_raw(block, "content:encoded") or xml_tag_raw(block, "description")
         table.insert(articles, {
             title = xml_tag(block, "title") or "Untitled",
             url = link,
@@ -389,7 +594,7 @@ function AlfaFeedSync:parse_feed(xml, source_name)
         for block in xml:gmatch("<entry[^>]*>([%s%S]-)</entry>") do
             local link = block:match('<link[^>]*href%s*=%s*"([^"]*)"')
                 or block:match("<link[^>]*href%s*=%s*'([^']*)'") or xml_tag(block, "link")
-            local content = xml_tag(block, "content") or xml_tag(block, "summary")
+            local content = xml_tag_raw(block, "content") or xml_tag_raw(block, "summary")
             table.insert(articles, {
                 title = xml_tag(block, "title") or "Untitled",
                 url = link,
@@ -496,9 +701,12 @@ function AlfaFeedSync:getCachedArticles()
     return out
 end
 
-function AlfaFeedSync:sync(export_dir)
+function AlfaFeedSync:sync(export_dir, progress_cb)
+    self._export_dir = export_dir
     local added_articles = {}
+    self._sync_partial = { added = added_articles, built = {} }
     local failed = 0
+    local images_fetched, images_failed, images_skipped = 0, 0, 0
     local queued = self.offline_queue
     self.offline_queue = {}
     for _, article in ipairs(queued) do
@@ -506,8 +714,10 @@ function AlfaFeedSync:sync(export_dir)
             table.insert(added_articles, article)
         end
     end
-    for _, source in ipairs(self.sources) do
+    for source_i, source in ipairs(self.sources) do
         if source.enabled ~= false and source.fetch then
+            self:_report(progress_cb, "Fetching", source.name or source.url or "?",
+                source_i, #self.sources, images_fetched, images_failed)
             local ok, result, err = pcall(source.fetch)
             if ok and type(result) == "table" and err == nil then
                 for _, article in ipairs(result) do
@@ -516,24 +726,66 @@ function AlfaFeedSync:sync(export_dir)
                     end
                 end
                 if source.fetch_images ~= false then
-                    self:fetch_source_images(source, result)
+                    local counts = self:fetch_source_images(source, result, progress_cb)
+                    images_fetched = images_fetched + counts.fetched
+                    images_failed = images_failed + counts.failed
+                    images_skipped = images_skipped + counts.skipped
+                    self._image_totals = { fetched = images_fetched, failed = images_failed }
                 end
             else
                 failed = failed + 1
             end
         end
     end
+    local exported = self:export_articles(
+        self:_missing_epub_articles(added_articles, export_dir), export_dir, progress_cb)
     self:save_cache()
-    local exported = self:export_articles(added_articles, export_dir)
-    return { added = #added_articles, total = #self.cache, exported = exported, failed = failed }
+    self:_cleanup_pending_images()
+    self._sync_partial = nil
+    return {
+        added = #added_articles,
+        total = #self.cache,
+        exported = exported,
+        failed = failed,
+        images_fetched = images_fetched,
+        images_failed = images_failed,
+        images_skipped = images_skipped,
+    }
 end
 
-function AlfaFeedSync:export_articles(articles, export_dir)
+function AlfaFeedSync:_missing_epub_articles(added_articles, export_dir)
+    local out = {}
+    local seen = {}
+    for _, article in ipairs(added_articles) do
+        seen[article] = true
+        table.insert(out, article)
+    end
+    for _, article in ipairs(self.cache) do
+        if not seen[article] then
+            local path = self:epub_path(article, export_dir)
+            local fh = path and io.open(path, "rb")
+            if fh then
+                fh:close()
+            else
+                table.insert(out, article)
+            end
+        end
+    end
+    return out
+end
+
+function AlfaFeedSync:export_articles(articles, export_dir, progress_cb)
     local exported = 0
-    for _, article in ipairs(articles) do
+    for i, article in ipairs(articles) do
+        local totals = self._image_totals or {}
+        self:_report(progress_cb, "Building", article.title or "", i, #articles,
+            totals.fetched or 0, totals.failed or 0)
         local path = self:epub_path(article, export_dir)
         if path and self:buildEPUB({ article }, path) then
             exported = exported + 1
+            if self._sync_partial then
+                table.insert(self._sync_partial.built, path)
+            end
         end
     end
     return exported
@@ -544,6 +796,8 @@ function AlfaFeedSync:make_dir(dir)
     local util = runtime_require("util")
     if util and util.makePath then
         util.makePath(dir)
+    else
+        os.execute("mkdir -p " .. dir)
     end
 end
 
@@ -568,6 +822,15 @@ function AlfaFeedSync:buildEPUB(articles, output_path)
                 .. '</metadata><manifest>'
             for i = 1, #articles do
                 opf = opf .. '<item id="c' .. i .. '" href="c' .. i .. '.xhtml" media-type="application/xhtml+xml"/>'
+                local article_key = self:articleKey(articles[i])
+                local pending = article_key and self._pending_images and self._pending_images[article_key]
+                if pending then
+                    for j, img in ipairs(pending) do
+                        local ext = img.name:match("%.([^.]+)$")
+                        opf = opf .. '<item id="img' .. i .. "_" .. j .. '" href="images/' .. img.name
+                            .. '" media-type="' .. (IMAGE_MEDIA_TYPES[ext] or "application/octet-stream") .. '"/>'
+                    end
+                end
             end
             opf = opf .. '</manifest><spine>'
             for i = 1, #articles do
@@ -586,11 +849,32 @@ function AlfaFeedSync:buildEPUB(articles, output_path)
             ncx = ncx .. '</navMap></ncx>'
             writer:addFileFromMemory("OEBPS/toc.ncx", ncx)
             for i, article in ipairs(articles) do
+                local chapter_key = self:articleKey(article)
+                local pending = chapter_key and self._pending_images and self._pending_images[chapter_key]
+                local by_url = {}
+                if pending then
+                    for _, img in ipairs(pending) do
+                        by_url[img.url] = "images/" .. img.name
+                    end
+                end
                 local html = '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>'
                     .. xml_escape(article.title or "") .. '</title></head><body><h1>'
-                    .. xml_escape(article.title or "") .. '</h1>' .. (article.content_html or "")
+                    .. xml_escape(article.title or "") .. '</h1>'
+                    .. self:_localize_html(article.content_html or "", by_url)
                     .. '</body></html>'
                 writer:addFileFromMemory("OEBPS/c" .. i .. ".xhtml", html)
+                if pending then
+                    for _, img in ipairs(pending) do
+                        local fh = io.open(img.path, "rb")
+                        if fh then
+                            local bytes = fh:read("*a")
+                            fh:close()
+                            if bytes then
+                                writer:addFileFromMemory("OEBPS/images/" .. img.name, bytes)
+                            end
+                        end
+                    end
+                end
             end
             writer:close()
             return true

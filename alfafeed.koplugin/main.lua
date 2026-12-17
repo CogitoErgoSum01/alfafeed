@@ -795,24 +795,149 @@ end
 function AlfaFeed:syncNow()
     local NetworkMgr = require("ui/network/manager")
     NetworkMgr:runWhenOnline(function()
-        local loading = InfoMessage:new{ text = _("Syncing news…") }
-        UIManager:show(loading)
-        UIManager:scheduleIn(1, function()
-            UIManager:close(loading)
-            local plugin, load_err = self:loadSyncPlugin()
-            if not plugin then
-                UIManager:show(InfoMessage:new{
-                    text = T(_("AlfaFeed sync unavailable: %1"), tostring(load_err)),
-                    timeout = 3,
-                })
-                return
-            end
-            local result = plugin:sync(self.news_dir)
-            self:refresh()
+        local plugin, load_err = self:loadSyncPlugin()
+        if not plugin then
             UIManager:show(InfoMessage:new{
-                text = T(_("Synced: +%1 new, %2 total"), result.added, result.total),
+                text = T(_("AlfaFeed sync unavailable: %1"), tostring(load_err)),
                 timeout = 3,
             })
+            return
+        end
+        local Trapper = require("ui/trapper")
+        local time = require("ui/time")
+        local ButtonDialog = require("ui/widget/buttondialog")
+        local function show_summary(text)
+            local dialog
+            dialog = ButtonDialog:new{
+                title = text,
+                buttons = { { { text = _("Ok"), callback = function() UIManager:close(dialog) end } } },
+            }
+            UIManager:show(dialog)
+        end
+        Trapper:wrap(function()
+            local co = coroutine.running()
+            local cancel_requested = false
+            local info_face = Font:getFace("infofont")
+            local phase_face = Font:getFace("cfont", 20)
+            local box_width = math.floor(Screen:getWidth() * 0.8)
+            local phase_box = TextBoxWidget:new{
+                text = _("Syncing…"),
+                face = phase_face,
+                width = box_width,
+                height = math.floor(phase_face.size * 1.3),
+                alignment = "center",
+            }
+            local name_box = TextBoxWidget:new{
+                text = "",
+                face = info_face,
+                width = box_width,
+                height = math.floor(info_face.size * 1.3 * 2),
+                alignment = "center",
+            }
+            local frac_box = TextBoxWidget:new{
+                text = "",
+                face = info_face,
+                width = box_width,
+                height = math.floor(info_face.size * 1.3),
+                alignment = "center",
+            }
+            local counts_box = TextBoxWidget:new{
+                text = "",
+                face = info_face,
+                width = box_width,
+                height = math.floor(info_face.size * 1.3),
+                alignment = "center",
+            }
+            local dialog = FrameContainer:new{
+                padding = Size.padding.default,
+                background = Blitbuffer.COLOR_WHITE,
+                bordersize = Size.border.window,
+                radius = Size.radius.window,
+                VerticalGroup:new{
+                    align = "center",
+                    phase_box,
+                    name_box,
+                    frac_box,
+                    counts_box,
+                    Button:new{
+                        text = _("Cancel"),
+                        radius = Size.radius.button,
+                        padding_h = Size.padding.large,
+                        padding_v = Size.padding.large,
+                        callback = function() cancel_requested = true end,
+                    },
+                },
+            }
+            local centered = CenterContainer:new{
+                dimen = Geom:new{ w = Screen:getWidth(), h = Screen:getHeight() },
+                dialog,
+            }
+            local last_check = time.now()
+            local function progress(phase, name, done, total, fetched, failed)
+                if cancel_requested then return false end
+                phase_box:setText(phase or "")
+                name_box:setText(name or "")
+                frac_box:setText(string.format("%d/%d", done or 0, total or 0))
+                counts_box:setText(string.format("%d fetched · %d failed", fetched or 0, failed or 0))
+                centered:paintTo(Screen.bb, 0, 0)
+                if dialog.dimen then
+                    Screen:refreshUI(dialog.dimen.x, dialog.dimen.y, dialog.dimen.w, dialog.dimen.h)
+                end
+                if time.to_ms(time.since(last_check)) > 1000 then
+                    last_check = time.now()
+                    local go_on_func = function() coroutine.resume(co, true) end
+                    UIManager:scheduleIn(0.05, go_on_func)
+                    coroutine.yield()
+                    UIManager:unschedule(go_on_func)
+                end
+                return not cancel_requested
+            end
+            UIManager:show(centered)
+            UIManager:forceRePaint()
+            local ok, result = pcall(function()
+                return plugin:sync(self.news_dir, progress)
+            end)
+            UIManager:close(centered)
+            if ok then
+                self:refresh()
+                local sync_text = T(_("Synced: +%1 new, %2 total"), result.added, result.total)
+                    .. "\n" .. T(_("Exported: %1"), result.exported)
+                    .. "\n" .. T(_("Images: %1 fetched, %2 failed, %3 skipped"),
+                        result.images_fetched or 0, result.images_failed or 0, result.images_skipped or 0)
+                if result.failed and result.failed > 0 then
+                    sync_text = sync_text .. "\n" .. T(_("Errors: %1 sources failed"), result.failed)
+                end
+                show_summary(sync_text)
+                return
+            end
+            if not tostring(result):find("AlfaFeedSyncCancelled", 1, true) then
+                logger.warn("AlfaFeed sync failed:", result)
+                show_summary(_("AlfaFeed sync failed."))
+                return
+            end
+            local partial = plugin._sync_partial
+            local keep = Trapper:confirm(_("Sync cancelled. Keep the articles downloaded so far?"),
+                _("Rollback"), _("Keep"))
+            if keep and partial then
+                plugin:export_articles(partial.added, self.news_dir)
+                plugin:save_cache()
+            elseif partial then
+                for _, path in ipairs(partial.built) do
+                    os.remove(path)
+                end
+                plugin:load_cache()
+            end
+            plugin:_cleanup_pending_images()
+            plugin._sync_partial = nil
+            self:refresh()
+            local cancel_text = keep and _("Sync cancelled. Downloaded articles kept.")
+                or _("Sync cancelled. Rolled back.")
+            if partial then
+                show_summary(cancel_text .. "\n"
+                    .. T(_("%1 articles fetched, %2 built"), #partial.added, #partial.built))
+            else
+                show_summary(cancel_text)
+            end
         end)
     end)
 end
