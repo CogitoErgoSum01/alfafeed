@@ -8,6 +8,7 @@ AlfaFeed is a KOReader plugin that lets you explore, organize and read your RSS 
 - **Resilient fetching**: every feed is a standard RSS/Atom URL; dead feeds time out and are skipped, so one bad source never blocks the rest of your news.
 - **Three ways to browse**: Folders, List (all files), and Blog cards with thumbnails. Read by source, or scan everything quickly in one list.
 - **View & filters**: filter the list by category or by source folder and clear the filter in one tap. Your last view and filter are remembered.
+- **Settings screen**: tap the gear in the top bar to reach every configuration area in one list (areas land per linked issue; unwired ones say so).
 - **Reading comfort**: full-height article reader with estimated minutes-to-read, plus KOReader's font, size and spacing settings.
 - **End-of-article navigation**: at the last page, jump to the Previous or Next article, or go back to the AlfaFeed list.
 - **Article actions**: open, delete, or show any article in the file manager.
