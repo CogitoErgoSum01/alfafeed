@@ -533,6 +533,7 @@ check("gear opens dedicated settings widget listing seven entries", function()
     local items = inst.settings_widget.items
     expect(items ~= nil and #items == 6, "entries=" .. tostring(items and #items))
     expect(items[1].title == "Import/export OPML", "first entry " .. tostring(items[1].title))
+    expect(items[5].title == "Storage", "storage entry " .. tostring(items[5].title))
     expect(items[6].title == "Credits & sponsorship", "last entry " .. tostring(items[6].title))
     return true
 end)
@@ -548,6 +549,76 @@ check("settings entry tap shows placeholder message", function()
         if e.widget.text and e.widget.text:find("coming soon", 1, true) then found = true end
     end
     expect(found, "placeholder message not shown")
+    return true
+end)
+
+check("storage row opens storage screen with usage and clean cache options", function()
+    UIManager:reset()
+    local inst = new_instance(bfile)
+    inst.path = script_dir .. "/.."
+    inst:showSettings()
+    inst.settings_widget.items[5].callback()
+    UIManager:flush()
+    expect(inst.settings_widget.items ~= nil and #inst.settings_widget.items == 2, "storage items=" .. tostring(inst.settings_widget.items and #inst.settings_widget.items))
+    expect(inst.settings_widget.items[1].title == "Storage usage", "usage row " .. tostring(inst.settings_widget.items[1].title))
+    expect(inst.settings_widget.items[2].title == "Clean cache", "clean row " .. tostring(inst.settings_widget.items[2].title))
+    return true
+end)
+
+check("clean cache confirm wipes files and cache, nothing removed before confirm", function()
+    UIManager:reset()
+    local inst = new_instance(bfile)
+    inst.path = script_dir .. "/.."
+    inst.news_dir = tmpbase .. "/alfafeed_downloads/"
+    local seed = inst:loadSyncPlugin()
+    expect(seed ~= nil, "sync plugin unavailable")
+    os.execute("mkdir -p " .. tmpbase .. "/alfafeed_downloads/FeedA")
+    local fh = assert(io.open(tmpbase .. "/alfafeed_downloads/FeedA/One.epub", "w"))
+    fh:write("epub")
+    fh:close()
+    seed.cache = { { title = "One", url = "https://x/1", source = "FeedA" } }
+    seed.cache_keys = { ["https://x/1"] = true }
+    seed.offline_queue = { { title = "Queued" } }
+    seed:save_cache()
+    local function file_gone(path)
+        local h = io.open(path, "r")
+        if h then h:close() return false end
+        return true
+    end
+    local function find_dialog()
+        local found_dialog = nil
+        for _, e in ipairs(UIManager._window_stack) do
+            if e.widget.title == "Clean cache?" and e.widget.buttons then found_dialog = e.widget end
+        end
+        return found_dialog
+    end
+    inst:showSettings()
+    inst.settings_widget.items[5].callback()
+    UIManager:flush()
+    inst.settings_widget.items[2].callback()
+    UIManager:flush()
+    expect(not file_gone(tmpbase .. "/alfafeed_downloads/FeedA/One.epub"), "file removed before confirm")
+    local dialog = find_dialog()
+    expect(dialog ~= nil, "confirm dialog not shown")
+    expect(dialog.title_align == "center", "dialog title not centered: " .. tostring(dialog.title_align))
+    expect(dialog.icon == nil, "dialog carries an icon")
+    dialog.buttons[1][1].callback()
+    UIManager:flush()
+    expect(not file_gone(tmpbase .. "/alfafeed_downloads/FeedA/One.epub"), "file removed by cancel")
+    inst.settings_widget.items[2].callback()
+    UIManager:flush()
+    dialog = find_dialog()
+    expect(dialog ~= nil, "confirm dialog not reshown")
+    dialog.buttons[1][2].callback()
+    UIManager:flush()
+    expect(file_gone(tmpbase .. "/alfafeed_downloads/FeedA/One.epub"), "epub still on disk after clean")
+    local found = false
+    for _, e in ipairs(UIManager._window_stack) do
+        if e.widget.text and e.widget.text:find("1 cached articles, 1 queued and 1 files deleted", 1, true) then found = true end
+    end
+    expect(found, "result message with counts not shown")
+    local reloaded = inst:loadSyncPlugin()
+    expect(#reloaded.cache == 0 and #reloaded.offline_queue == 0, "persisted cache not empty after clean")
     return true
 end)
 

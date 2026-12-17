@@ -56,3 +56,8 @@ Notes:
 - Modal saves validate first: name must be non-empty and URL must
   be `http://` or `https://`. Invalid input shows an error and
   stores nothing, so the previous configuration stays in effect.
+- Clean cache (Settings > Storage) purges cached articles, cache
+  keys and the offline queue, deletes exported EPUBs under the news
+  folder, and removes source folders left empty, persisting the
+  empty cache so the next sync re-fetches everything. Feed
+  configuration (`sources.lua`, `feeds.opml`) is untouched.

@@ -241,6 +241,54 @@ describe("alfafeed", function()
         assert.are.equal(2, #written)
     end)
 
+    it("clean cache wipes cache queue and exported EPUBs and persists empty", function()
+        reset_root()
+        local plugin = AlfaFeedSync:new({})
+        local export_dir = spec_root .. "/exports"
+        plugin.export_dir = export_dir
+        plugin.buildEPUB = function(_, articles, path)
+            local fh = assert(io.open(path, "w"))
+            fh:write("epub")
+            fh:close()
+            return true
+        end
+        plugin:addSource({ fetch = function()
+            return {
+                { title = "One", url = "https://x/1", source = "FeedA" },
+                { title = "Two", url = "https://x/2", source = "FeedB" },
+            }
+        end })
+        local result = plugin:sync()
+        assert.are.equal(2, result.added)
+        plugin.offline_queue = { { title = "Queued", url = "https://x/q" } }
+        plugin:save_cache()
+        local counts = plugin:clean_cache()
+        assert.are.equal(2, counts.articles)
+        assert.are.equal(1, counts.queued)
+        assert.are.equal(2, counts.files)
+        assert.are.equal(2, counts.dirs)
+        assert.are.equal(0, #plugin.cache)
+        assert.are.equal(0, #plugin.offline_queue)
+        assert.is_nil(next(plugin.cache_keys))
+        assert.is_nil(io.open(export_dir .. "/FeedA/One.epub", "r"))
+        assert.is_nil(io.open(export_dir .. "/FeedB/Two.epub", "r"))
+        local reloaded = AlfaFeedSync:new({})
+        assert.are.equal(0, #reloaded.cache)
+        assert.are.equal(0, #reloaded.offline_queue)
+    end)
+
+    it("clean cache on empty cache reports zero counts without error", function()
+        reset_root()
+        local plugin = AlfaFeedSync:new({})
+        plugin.export_dir = spec_root .. "/exports"
+        os.execute("mkdir -p " .. spec_root .. "/exports")
+        local counts = plugin:clean_cache()
+        assert.are.equal(0, counts.articles)
+        assert.are.equal(0, counts.queued)
+        assert.are.equal(0, counts.files)
+        assert.are.equal(0, counts.dirs)
+    end)
+
     local function build_epub_entries(articles)
         local entries = {}
         local old_archiver = package.loaded["ffi/archiver"]

@@ -916,11 +916,8 @@ function AlfaFeedSync:news_dir(export_dir)
     return DataStorage:getDataDir() .. "/news"
 end
 
-function AlfaFeedSync:epub_path(article, export_dir)
-    local base = self:news_dir(export_dir)
-    if not base then
-        return nil
-    end
+function AlfaFeedSync:epub_relpath(article)
+    local _ = self
     local source = tostring(article.source or "AlfaFeed"):gsub("[/\\]", "-"):match("^%s*(.-)%s*$") or "AlfaFeed"
     if source == "" then
         source = "AlfaFeed"
@@ -929,9 +926,69 @@ function AlfaFeedSync:epub_path(article, export_dir)
     if title == "" then
         title = "Untitled"
     end
-    local dir = base .. "/" .. source
-    self:make_dir(dir)
-    return dir .. "/" .. title .. ".epub"
+    return source .. "/" .. title .. ".epub", source
+end
+
+function AlfaFeedSync:epub_path(article, export_dir)
+    local base = self:news_dir(export_dir)
+    if not base then
+        return nil
+    end
+    local rel, source = self:epub_relpath(article)
+    self:make_dir(base .. "/" .. source)
+    return base .. "/" .. rel
+end
+
+function AlfaFeedSync:clean_cache(export_dir)
+    local counts = { articles = #self.cache, queued = #self.offline_queue, files = 0, dirs = 0 }
+    local base = self:news_dir(export_dir)
+    if base then
+        local removed = {}
+        local found_dirs = {}
+        local function remove_file(path)
+            if removed[path] then
+                return
+            end
+            removed[path] = true
+            if os.remove(path) then
+                counts.files = counts.files + 1
+            end
+        end
+        local lfs = runtime_require("libs/libkoreader-lfs")
+        if lfs and lfs.dir then
+            pcall(function()
+                for entry in lfs.dir(base) do
+                    if entry ~= "." and entry ~= ".." then
+                        found_dirs[base .. "/" .. entry] = true
+                        local subdir = base .. "/" .. entry
+                        if lfs.attributes and lfs.attributes(subdir, "mode") == "directory" then
+                            for name in lfs.dir(subdir) do
+                                if name:sub(-5) == ".epub" then
+                                    remove_file(subdir .. "/" .. name)
+                                end
+                            end
+                        end
+                    end
+                end
+            end)
+        end
+        for _, article in ipairs(self.cache) do
+            local rel, source = self:epub_relpath(article)
+            remove_file(base .. "/" .. rel)
+            found_dirs[base .. "/" .. source] = true
+        end
+        for dir in pairs(found_dirs) do
+            if os.remove(dir) then
+                counts.dirs = counts.dirs + 1
+            end
+        end
+    end
+    self.cache = {}
+    self.cache_keys = {}
+    self.offline_queue = {}
+    self.digest_count = 3
+    self:save_cache()
+    return counts
 end
 
 return AlfaFeedSync

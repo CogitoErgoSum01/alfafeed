@@ -1020,6 +1020,8 @@ local SettingsScreen = InputContainer:extend{
     show_parent = nil,
     close_button = nil,
     covers_fullscreen = true,
+    title = nil,
+    on_close = nil,
 }
 
 function SettingsScreen:init()
@@ -1038,10 +1040,16 @@ function SettingsScreen:build()
         icon = "close",
         width = btn_size,
         height = btn_size,
-        callback = function() self.show_parent:closeSettings() end,
+        callback = function()
+            if self.on_close then
+                self.on_close()
+            else
+                self.show_parent:closeSettings()
+            end
+        end,
         show_parent = self,
     }
-    local title_widget = TextWidget:new{ text = _("Settings"), face = Font:getFace("cfont", 22) }
+    local title_widget = TextWidget:new{ text = self.title or _("Settings"), face = Font:getFace("cfont", 22) }
     local title_w = title_widget:getSize().w
     local used_w = btn_size + Size.padding.small + title_w + Size.padding.large + btn_size
     local spacer_w = math.max(0, sw - 2 * pad - used_w)
@@ -1095,7 +1103,7 @@ function AlfaFeed:showSettings()
         { name = _("Article expiration"), icon = "info", issue = 27 },
         { name = _("View & manage feeds"), icon = "appbar.menu", issue = 29 },
         { name = _("Fetch-time tag/category filtering"), icon = "appbar.search", issue = 26 },
-        { name = _("Storage usage"), icon = "info", issue = 24 },
+        { name = _("Storage"), icon = "info", issue = 24 },
         { name = _("Credits & sponsorship"), icon = "star.full", issue = 28 },
     }
     local items = {}
@@ -1103,6 +1111,8 @@ function AlfaFeed:showSettings()
         local callback
         if entry.issue == 29 then
             callback = function() self:showFeedManager() end
+        elseif entry.issue == 24 then
+            callback = function() self:showStorage() end
         else
             callback = function()
                 UIManager:show(InfoMessage:new{
@@ -1123,6 +1133,84 @@ function AlfaFeed:showSettings()
     end
     self.settings_widget = SettingsScreen:new{ items = items, show_parent = self }
     UIManager:show(self.settings_widget)
+end
+
+function AlfaFeed:showStorage()
+    local sync_plugin, load_err = self:loadSyncPlugin()
+    if not sync_plugin then
+        UIManager:show(InfoMessage:new{
+            text = T(_("AlfaFeed sync unavailable: %1"), tostring(load_err)),
+            timeout = 3,
+        })
+        return
+    end
+    if self.settings_widget then
+        UIManager:close(self.settings_widget)
+        self.settings_widget = nil
+    end
+    local items = {
+        {
+            icon = "info",
+            title = _("Storage usage"),
+            callback = function()
+                UIManager:show(InfoMessage:new{
+                    text = T(_("%1: coming soon (issue #%2)"), _("Storage usage"), 24),
+                    timeout = 3,
+                })
+            end,
+        },
+        {
+            icon = "cre.render.reload",
+            title = _("Clean cache"),
+            callback = function() self:confirmCleanCache(sync_plugin) end,
+        },
+    }
+    self.settings_widget = SettingsScreen:new{
+        items = items,
+        show_parent = self,
+        title = _("Storage"),
+        on_close = function()
+            if self.settings_widget then
+                UIManager:close(self.settings_widget)
+                self.settings_widget = nil
+            end
+            self:showSettings()
+        end,
+    }
+    UIManager:show(self.settings_widget)
+end
+
+function AlfaFeed:confirmCleanCache(sync_plugin)
+    local ButtonDialog = require("ui/widget/buttondialog")
+    local dialog
+    dialog = ButtonDialog:new{
+        title = _("Clean cache?"),
+        title_align = "center",
+        use_info_style = false,
+        _added_widgets = {
+            TextBoxWidget:new{
+                text = _("All cached articles and exported EPUB files will be deleted. "
+                    .. "Your feeds stay configured, and the next sync fetches everything fresh."),
+                width = math.floor(math.min(Screen:getWidth(), Screen:getHeight()) * 2 / 3),
+                face = Font:getFace("infofont"),
+            },
+        },
+        buttons = {
+            {
+                { text = _("Cancel"), callback = function() UIManager:close(dialog) end },
+                { text = _("Clean cache"), callback = function()
+                    UIManager:close(dialog)
+                    local counts = sync_plugin:clean_cache(self.news_dir)
+                    UIManager:show(InfoMessage:new{
+                        text = T(_("%1 cached articles, %2 queued and %3 files deleted."),
+                            counts.articles, counts.queued, counts.files),
+                        timeout = 3,
+                    })
+                end },
+            },
+        },
+    }
+    UIManager:show(dialog)
 end
 
 function AlfaFeed:showFeedManager()
