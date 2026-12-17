@@ -472,4 +472,27 @@ describe("alfafeed", function()
         assert.are.equal(spec_root .. "/alfafeed/cache.lua", plugin:cache_file())
     end)
 
+    it("ships the logo prototype asset with borderless badge and catchlight eyes", function()
+        local f = assert(io.open("docs/assets/logo-prototype.svg", "r"))
+        local svg = f:read("*a")
+        f:close()
+        assert.is_true(svg:find('viewBox="0 0 256 256"', 1, true) ~= nil)
+        assert.is_true(svg:find('width="256" height="256" rx="48" ry="48" fill="#1F1F1F"', 1, true) ~= nil)
+        local badge = svg:match("translate%(178, 178%)(.*)")
+        assert.is_true(badge ~= nil)
+        assert.is_true(badge:find("stroke=", 1, true) == nil)
+        local catchlights = 0
+        for _ in svg:gmatch('fill="#FFFFFF"') do
+            catchlights = catchlights + 1
+        end
+        assert.are.equal(4, catchlights)
+    end)
+
+    it("embeds the logo prototype in the README header", function()
+        local f = assert(io.open("README.md", "r"))
+        local readme = f:read("*a")
+        f:close()
+        assert.is_true(readme:find('src="docs/assets/logo-prototype.svg"', 1, true) ~= nil)
+    end)
+
 end)

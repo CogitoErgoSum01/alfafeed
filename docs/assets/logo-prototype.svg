@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="Friendly Husky with Official RSS Icon Logo">
+
+  <rect width="256" height="256" rx="48" ry="48" fill="#1F1F1F" />
+
+  <g transform="translate(8, 12) scale(0.92)">
+
+    <polygon points="32,112 46,8 112,62" fill="#F2F2F2" />
+    <polygon points="144,62 210,8 224,112" fill="#F2F2F2" />
+    <path d="M26,128 C26,64 74,40 128,40 C182,40 230,64 230,128 C230,194 182,234 128,234 C74,234 26,194 26,128 Z" fill="#F2F2F2" />
+
+    <polygon points="28,136 10,152 34,162" fill="#F2F2F2" />
+    <polygon points="228,136 246,152 222,162" fill="#F2F2F2" />
+
+    <polygon points="49,92 58,32 94,61" fill="#1F1F1F" />
+    <polygon points="162,61 198,32 207,92" fill="#1F1F1F" />
+
+    <path d="M46,118 C46,76 82,66 128,96 C174,66 210,76 210,118 C210,148 180,156 156,156 L128,142 L100,156 C76,156 46,148 46,118 Z" fill="#1F1F1F" />
+
+    <polygon points="128,58 114,94 128,108 142,94" fill="#D9D9D9" />
+
+    <circle cx="88" cy="122" r="14" fill="#F2F2F2" />
+    <circle cx="89" cy="122" r="7.5" fill="#1F1F1F" />
+    <circle cx="85.5" cy="118.5" r="3" fill="#FFFFFF" />
+    <circle cx="92" cy="125" r="1.2" fill="#FFFFFF" />
+
+    <circle cx="168" cy="122" r="14" fill="#F2F2F2" />
+    <circle cx="167" cy="122" r="7.5" fill="#1F1F1F" />
+    <circle cx="163.5" cy="118.5" r="3" fill="#FFFFFF" />
+    <circle cx="170" cy="125" r="1.2" fill="#FFFFFF" />
+
+    <ellipse cx="128" cy="186" rx="46" ry="32" fill="#D9D9D9" />
+
+    <path d="M108,166 C108,156 148,156 148,166 C148,178 135,190 128,190 C121,190 108,178 108,166 Z" fill="#1F1F1F" />
+
+    <path d="M128,190 L128,205 M104,196 C115,212 141,212 152,196" fill="none" stroke="#1F1F1F" stroke-width="7" stroke-linecap="round" />
+  </g>
+
+  <g transform="translate(178, 178)">
+
+    <rect x="-6" y="-6" width="72" height="72" rx="16" ry="16" fill="#1F1F1F" />
+
+    <rect width="60" height="60" rx="12" ry="12" fill="#595959" />
+
+    <g transform="scale(0.234375)" fill="#F2F2F2">
+      <circle cx="68" cy="189" r="24" />
+      <path d="M160,213 h-34 a82,82 0 0 0 -82,-82 v-34 a116,116 0 0 1 116,116 z" />
+      <path d="M184,213 A140,140 0 0 0 44,73 V38 a175,175 0 0 1 175,175 z" />
+    </g>
+  </g>
+</svg>
