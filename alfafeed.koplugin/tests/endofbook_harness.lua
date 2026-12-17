@@ -478,6 +478,48 @@ check("back chevron wiring removed", function()
     return true
 end)
 
+check("gear wiring opens settings with seven entries", function()
+    UIManager:reset()
+    local inst = new_instance(bfile)
+    inst:showSources()
+    expect(inst.screen_widget ~= nil and inst.screen_widget.on_settings ~= nil, "settings wiring missing")
+    inst:showSettings()
+    expect(#inst.nav_stack == 2, "settings not pushed, depth=" .. #inst.nav_stack)
+    local items = inst.screen_widget.items
+    expect(items ~= nil and #items == 7, "entries=" .. tostring(items and #items))
+    expect(items[1].title == "Add source", "first entry " .. tostring(items[1].title))
+    expect(items[7].title == "Credits & sponsorship", "last entry " .. tostring(items[7].title))
+    return true
+end)
+
+check("settings entry tap shows placeholder message", function()
+    UIManager:reset()
+    local inst = new_instance(bfile)
+    inst:showSettings()
+    inst.screen_widget.items[2].callback()
+    UIManager:flush()
+    local found = false
+    for _, e in ipairs(UIManager._window_stack) do
+        if e.widget.text and e.widget.text:find("coming soon", 1, true) then found = true end
+    end
+    expect(found, "placeholder message not shown")
+    return true
+end)
+
+check("back on settings pops to previous screen", function()
+    UIManager:reset()
+    local inst = new_instance(bfile)
+    inst:showSources()
+    inst.screen_widget.on_settings()
+    expect(#inst.nav_stack == 2, "depth before back=" .. #inst.nav_stack)
+    local handled = inst.screen_widget:onCloseWidget()
+    expect(handled == true, "back key not handled by settings")
+    expect(#inst.nav_stack == 1, "depth after back=" .. #inst.nav_stack)
+    expect(inst.nav_stack[1].kind ~= "settings", "previous kind=" .. tostring(inst.nav_stack[1].kind))
+    expect(inst.screen_widget ~= nil, "previous screen not re-rendered")
+    return true
+end)
+
 print(string.format("passes=%d failures=%d", passes, failures))
 os.execute("rm -rf " .. tmpbase)
 if failures > 0 then os.exit(1) end

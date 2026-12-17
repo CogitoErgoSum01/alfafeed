@@ -334,6 +334,8 @@ local NewsScreen = InputContainer:extend{
     items = nil,
     view_mode = "blog",
     on_home = nil,
+    on_settings = nil,
+    on_back_key = nil,
     on_close = nil,
     on_search = nil,
     on_toggle_view = nil,
@@ -382,6 +384,8 @@ function NewsScreen:build()
         iconBtn("appbar.search", function() if self.on_search then self.on_search() end end),
         HorizontalSpan:new{ width = gap_w },
         iconBtn("appbar.menu", function() if self.on_filter then self.on_filter() end end),
+        HorizontalSpan:new{ width = gap_w },
+        iconBtn("appbar.settings", function() if self.on_settings then self.on_settings() end end),
         HorizontalSpan:new{ width = gap_w },
         iconBtn("close", function() if self.on_close then self.on_close() end end),
         HorizontalSpan:new{ width = edge_w },
@@ -497,6 +501,9 @@ function NewsScreen:onShowingReader()
 end
 
 function NewsScreen:onCloseWidget()
+    if self.on_back_key and self.on_back_key() then
+        return true
+    end
     UIManager:setDirty(nil, "full")
 end
 
@@ -603,6 +610,7 @@ function AlfaFeed:refresh()
     local cur = self.nav_stack[#self.nav_stack]
     if not cur then self:showSources() return end
     if cur.kind == "search" then self:showSearchResults(cur.query, true) return end
+    if cur.kind == "settings" then self:showSettings(true) return end
     if self.view_mode == "folders" then
         if cur.kind == "source" then self:showSource(cur.source, true) return end
         self:showSources(true)
@@ -626,6 +634,15 @@ end
 function AlfaFeed:goHome()
     self.nav_stack = {}
     self:showSources()
+end
+
+function AlfaFeed:popNavigation()
+    if #self.nav_stack <= 1 then
+        return false
+    end
+    table.remove(self.nav_stack)
+    self:refresh()
+    return true
 end
 
 function AlfaFeed:listSources()
@@ -768,7 +785,7 @@ function AlfaFeed:syncNow()
     end)
 end
 
-function AlfaFeed:makeScreen(title, items)
+function AlfaFeed:makeScreen(title, items, on_back_key)
     self:closeScreen()
     local screen
     screen = NewsScreen:new{
@@ -776,6 +793,8 @@ function AlfaFeed:makeScreen(title, items)
         items = items,
         view_mode = self.view_mode,
         on_home = function() self:goHome() end,
+        on_settings = function() self:showSettings() end,
+        on_back_key = on_back_key,
         on_close = function() self:closeScreen() end,
         on_search = function() self:openSearch() end,
         on_filter = function() self:openViewFilterDialog() end,
@@ -784,6 +803,36 @@ function AlfaFeed:makeScreen(title, items)
     }
     self.screen_widget = screen
     UIManager:show(screen)
+end
+
+function AlfaFeed:showSettings(keep_stack)
+    if not keep_stack then
+        self:push({ kind = "settings" }, false)
+    end
+    local entries = {
+        { name = _("Add source"), issue = 5 },
+        { name = _("Import/export OPML"), issue = 30 },
+        { name = _("Article expiration"), issue = 27 },
+        { name = _("View & manage feeds"), issue = 29 },
+        { name = _("Fetch-time tag/category filtering"), issue = 26 },
+        { name = _("Storage usage"), issue = 24 },
+        { name = _("Credits & sponsorship"), issue = 28 },
+    }
+    local items = {}
+    for idx_, entry in ipairs(entries) do
+        table.insert(items, {
+            kind = "settings",
+            title = entry.name,
+            meta = T(_("Issue #%1"), entry.issue),
+            callback = function()
+                UIManager:show(InfoMessage:new{
+                    text = T(_("%1: coming soon (issue #%2)"), entry.name, entry.issue),
+                    timeout = 3,
+                })
+            end,
+        })
+    end
+    self:makeScreen(_("Settings"), items, function() return self:popNavigation() end)
 end
 
 function AlfaFeed:showSources(keep_stack)
