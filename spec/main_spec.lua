@@ -62,6 +62,19 @@ describe("alfafeed", function()
             end,
         }
     end
+    local function serialize_value(v)
+        if type(v) == "table" then
+            local parts = {}
+            for k, val in pairs(v) do
+                table.insert(parts, "[" .. serialize_value(k) .. "]=" .. serialize_value(val))
+            end
+            return "{" .. table.concat(parts, ",") .. "}"
+        elseif type(v) == "string" then
+            return string.format("%q", v)
+        else
+            return tostring(v)
+        end
+    end
     package.preload["luasettings"] = function()
         return {
             open = function(_, path)
@@ -71,7 +84,16 @@ describe("alfafeed", function()
                 return {
                     readSetting = function(_, k) return data[k] end,
                     saveSetting = function(_, k, v) data[k] = v end,
-                    flush = function() return true end,
+                    flush = function()
+                        if path:find("sources%.lua$") then
+                            local fh = io.open(path, "w")
+                            if fh then
+                                fh:write("return " .. serialize_value(data) .. "\n")
+                                fh:close()
+                            end
+                        end
+                        return true
+                    end,
                 }
             end,
         }
@@ -297,6 +319,150 @@ describe("alfafeed", function()
         fake_fail = false
         assert.are.equal(0, result.added)
         assert.are.equal(1, result.failed)
+    end)
+
+    it("validates source edits", function()
+        local plugin = AlfaFeedSync:new({})
+        local name, url = plugin:validate_source_edit("  HN  ", "  https://x/feed  ")
+        assert.are.equal("HN", name)
+        assert.are.equal("https://x/feed", url)
+        assert.is_nil((plugin:validate_source_edit("HN", "not a url")))
+        assert.is_nil((plugin:validate_source_edit("HN", "ftp://x/feed")))
+        assert.is_nil((plugin:validate_source_edit("  ", "https://x/feed")))
+        assert.is_nil((plugin:validate_source_edit("HN", "")))
+    end)
+
+    it("saving an invalid URL leaves the stored source unchanged", function()
+        reset_root()
+        local plugin = AlfaFeedSync:new({})
+        plugin:addSource({ name = "HN", url = "https://x/feed", fetch = function() return {} end })
+        local ok = plugin:save_source_edit("https://x/feed", "Renamed", "https://y/feed", false, false)
+        assert.is_true(ok)
+        local stored = plugin.source_overrides["https://x/feed"]
+        assert.are.equal("Renamed", stored.name)
+        assert.are.equal("https://y/feed", stored.url)
+        assert.is_false(stored.enabled)
+        assert.is_false(stored.fetch_images)
+        local ok2, err = plugin:save_source_edit("https://x/feed", "Renamed", "bogus", true, true)
+        assert.is_false(ok2)
+        assert.is_truthy(err)
+        assert.are.same(stored, plugin.source_overrides["https://x/feed"])
+        assert.are.equal("Renamed", plugin.sources[1].name)
+        assert.are.equal("https://y/feed", plugin.sources[1].url)
+        assert.is_false(plugin.sources[1].enabled)
+        assert.is_false(plugin.sources[1].fetch_images)
+        reset_root()
+    end)
+
+    it("persisted source edits survive a restart", function()
+        reset_root()
+        os.execute("mkdir -p " .. spec_root .. "/alfafeed")
+        local fh = io.open(spec_root .. "/alfafeed/feeds.opml", "w")
+        fh:write('<opml><body><outline text="HN" xmlUrl="https://x/feed"/><outline text="Blog" xmlUrl="https://x/blog"/></body></opml>')
+        fh:close()
+        local plugin = AlfaFeedSync:new({})
+        assert.are.equal(2, #plugin.sources)
+        assert.is_true(plugin.sources[1].enabled)
+        assert.is_true(plugin.sources[1].fetch_images)
+        local ok = plugin:save_source_edit("https://x/feed", "Renamed", "https://y/feed", false, false)
+        assert.is_true(ok)
+        local restarted = AlfaFeedSync:new({})
+        assert.are.equal(2, #restarted.sources)
+        assert.are.equal("Renamed", restarted.sources[1].name)
+        assert.are.equal("https://y/feed", restarted.sources[1].url)
+        assert.is_false(restarted.sources[1].enabled)
+        assert.is_false(restarted.sources[1].fetch_images)
+        assert.are.equal("Blog", restarted.sources[2].name)
+        assert.is_true(restarted.sources[2].enabled)
+        assert.is_true(restarted.sources[2].fetch_images)
+        reset_root()
+    end)
+
+    it("sync skips disabled sources and gates image fetching per source", function()
+        local plugin = AlfaFeedSync:new({})
+        local fetch_counts = { disabled = 0, images_off = 0, images_on = 0 }
+        local image_calls = {}
+        plugin.fetch_source_images = function(_, source)
+            table.insert(image_calls, source.name)
+            return 1
+        end
+        local function counting_source(name, url, enabled, fetch_images)
+            return {
+                name = name,
+                url = url,
+                enabled = enabled,
+                fetch_images = fetch_images,
+                fetch = function()
+                    fetch_counts[name] = fetch_counts[name] + 1
+                    return {{ title = name, url = url .. "/1" }}
+                end,
+            }
+        end
+        plugin:addSource(counting_source("disabled", "https://x/d", false, true))
+        plugin:addSource(counting_source("images_off", "https://x/off", true, false))
+        plugin:addSource(counting_source("images_on", "https://x/on", true, true))
+        local result = plugin:sync()
+        assert.are.equal(0, fetch_counts.disabled)
+        assert.are.equal(1, fetch_counts.images_off)
+        assert.are.equal(1, fetch_counts.images_on)
+        assert.are.same({ "images_on" }, image_calls)
+        assert.are.equal(2, result.added)
+    end)
+
+    it("adds a source that persists without an OPML entry", function()
+        reset_root()
+        os.execute("mkdir -p " .. spec_root .. "/alfafeed")
+        local fh = io.open(spec_root .. "/alfafeed/feeds.opml", "w")
+        fh:write('<opml><body><outline text="HN" xmlUrl="https://x/feed"/></body></opml>')
+        fh:close()
+        local plugin = AlfaFeedSync:new({})
+        assert.are.equal(1, #plugin.sources)
+        assert.is_true((plugin:add_source("Blog", "https://x/blog", true, false)))
+        assert.are.equal(2, #plugin.sources)
+        assert.are.equal("Blog", plugin.sources[2].name)
+        assert.is_false(plugin.sources[2].fetch_images)
+        local restarted = AlfaFeedSync:new({})
+        assert.are.equal(2, #restarted.sources)
+        assert.are.equal("HN", restarted.sources[1].name)
+        assert.are.equal("Blog", restarted.sources[2].name)
+        assert.are.equal("https://x/blog", restarted.sources[2].url)
+        assert.is_true(restarted.sources[2].enabled)
+        assert.is_false(restarted.sources[2].fetch_images)
+        reset_root()
+    end)
+
+    it("added sources load on restart even without feeds.opml", function()
+        reset_root()
+        local plugin = AlfaFeedSync:new({})
+        assert.are.equal(0, #plugin.sources)
+        assert.is_true((plugin:add_source("Blog", "https://x/blog", true, true)))
+        local restarted = AlfaFeedSync:new({})
+        assert.are.equal(1, #restarted.sources)
+        assert.are.equal("Blog", restarted.sources[1].name)
+        assert.are.equal("https://x/blog", restarted.sources[1].url)
+        reset_root()
+    end)
+
+    it("rejects invalid and duplicate added sources", function()
+        local plugin = AlfaFeedSync:new({})
+        plugin:addSource({ name = "HN", url = "https://x/feed", fetch = function() return {} end })
+        local ok, err = plugin:add_source("Bad", "bogus", true, true)
+        assert.is_false(ok)
+        assert.is_truthy(err)
+        local ok2, err2 = plugin:add_source("Dup", "https://x/feed", true, true)
+        assert.is_false(ok2)
+        assert.is_truthy(err2)
+        assert.are.equal(1, #plugin.sources)
+        assert.is_nil(next(plugin.source_overrides))
+    end)
+
+    it("fetchArticles skips disabled sources", function()
+        local plugin = AlfaFeedSync:new({})
+        plugin:addSource({ name = "off", enabled = false, fetch = function() return {{title="No"}} end })
+        plugin:addSource({ name = "on", enabled = true, fetch = function() return {{title="Yes"}} end })
+        local articles = plugin:fetchArticles()
+        assert.are.equal(1, #articles)
+        assert.are.equal("Yes", articles[1].title)
     end)
 
     it("uses the alfafeed data dir", function()

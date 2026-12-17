@@ -69,7 +69,9 @@ function AlfaFeedSync:init()
     self.cache = {}
     self.cache_keys = {}
     self.offline_queue = {}
+    self.source_overrides = {}
     self:load_cache()
+    self:load_source_overrides()
     self:load_opml_sources()
 end
 
@@ -138,6 +140,39 @@ function AlfaFeedSync:load_cache()
     end
 end
 
+function AlfaFeedSync:source_config_file()
+    local dir = self:data_dir()
+    if not dir then
+        return nil
+    end
+    return dir .. "/sources.lua"
+end
+
+function AlfaFeedSync:save_source_overrides()
+    local path = self:source_config_file()
+    local LuaSettings = runtime_require("luasettings")
+    if not path or not LuaSettings then
+        return false
+    end
+    local settings = LuaSettings:open(path)
+    settings:saveSetting("overrides", self.source_overrides)
+    settings:flush()
+    return true
+end
+
+function AlfaFeedSync:load_source_overrides()
+    local path = self:source_config_file()
+    local LuaSettings = runtime_require("luasettings")
+    if not path or not LuaSettings then
+        return
+    end
+    local settings = LuaSettings:open(path)
+    local overrides = settings:readSetting("overrides")
+    if type(overrides) == "table" then
+        self.source_overrides = overrides
+    end
+end
+
 function AlfaFeedSync:parse_opml(content)
     local _ = self
     local feeds = {}
@@ -160,25 +195,142 @@ function AlfaFeedSync:load_opml_sources()
         return 0
     end
     local path = dir .. "/feeds.opml"
+    local feeds = {}
     local handle = io.open(path, "r")
-    if not handle then
+    if handle then
+        local content = handle:read("*a")
+        handle:close()
+        feeds = self:parse_opml(content)
+    end
+    local known_urls = {}
+    for _, feed in ipairs(feeds) do
+        known_urls[feed.url] = true
+        local override = self.source_overrides[feed.url] or {}
+        local source = {
+            name = override.name or feed.name,
+            url = override.url or feed.url,
+            opml_url = feed.url,
+            enabled = override.enabled ~= false,
+            fetch_images = override.fetch_images ~= false,
+        }
+        source.fetch = function()
+            return self:fetch_feed(source.url, source.name)
+        end
+        self:addSource(source)
+    end
+    local orphan_keys = {}
+    for key in pairs(self.source_overrides) do
+        if not known_urls[key] then
+            table.insert(orphan_keys, key)
+        end
+    end
+    table.sort(orphan_keys)
+    local added = 0
+    for _, key in ipairs(orphan_keys) do
+        local override = self.source_overrides[key]
+        if type(override) == "table" and type(override.url) == "string" and override.url ~= "" then
+            local source = {
+                name = override.name or override.url,
+                url = override.url,
+                opml_url = key,
+                enabled = override.enabled ~= false,
+                fetch_images = override.fetch_images ~= false,
+            }
+            source.fetch = function()
+                return self:fetch_feed(source.url, source.name)
+            end
+            self:addSource(source)
+            added = added + 1
+        end
+    end
+    return #feeds + added
+end
+
+function AlfaFeedSync:validate_source_edit(name, url)
+    local _ = self
+    if type(name) ~= "string" or type(url) ~= "string" then
+        return nil, "invalid source"
+    end
+    local trimmed_name = name:match("^%s*(.-)%s*$")
+    local trimmed_url = url:match("^%s*(.-)%s*$")
+    if trimmed_name == "" then
+        return nil, "name is empty"
+    end
+    if not trimmed_url:match("^https?://%S+$") then
+        return nil, "invalid URL"
+    end
+    return trimmed_name, trimmed_url
+end
+
+function AlfaFeedSync:save_source_edit(source_url, name, url, enabled, fetch_images)
+    local valid_name, valid_url = self:validate_source_edit(name, url)
+    if not valid_name then
+        return false, valid_url
+    end
+    local target
+    for _, source in ipairs(self.sources) do
+        if (source.opml_url or source.url) == source_url then
+            target = source
+            break
+        end
+    end
+    if not target then
+        return false, "unknown source"
+    end
+    local record = {
+        name = valid_name,
+        url = valid_url,
+        enabled = enabled ~= false,
+        fetch_images = fetch_images ~= false,
+    }
+    self.source_overrides[source_url] = record
+    target.name = valid_name
+    target.url = valid_url
+    target.opml_url = target.opml_url or source_url
+    target.enabled = record.enabled
+    target.fetch_images = record.fetch_images
+    self:save_source_overrides()
+    return true
+end
+
+function AlfaFeedSync:add_source(name, url, enabled, fetch_images)
+    local valid_name, valid_url = self:validate_source_edit(name, url)
+    if not valid_name then
+        return false, valid_url
+    end
+    for _, source in ipairs(self.sources) do
+        if source.url == valid_url or source.opml_url == valid_url then
+            return false, "source already exists"
+        end
+    end
+    local record = {
+        name = valid_name,
+        url = valid_url,
+        enabled = enabled ~= false,
+        fetch_images = fetch_images ~= false,
+    }
+    self.source_overrides[valid_url] = record
+    local source = {
+        name = valid_name,
+        url = valid_url,
+        opml_url = valid_url,
+        enabled = record.enabled,
+        fetch_images = record.fetch_images,
+    }
+    source.fetch = function()
+        return self:fetch_feed(source.url, source.name)
+    end
+    self:addSource(source)
+    self:save_source_overrides()
+    return true
+end
+
+function AlfaFeedSync:fetch_source_images(source, articles)
+    local _ = self
+    if not source or not articles then
         return 0
     end
-    local content = handle:read("*a")
-    handle:close()
-    local feeds = self:parse_opml(content)
-    for _, feed in ipairs(feeds) do
-        local url = feed.url
-        local name = feed.name
-        self:addSource({
-            name = name,
-            url = url,
-            fetch = function()
-                return self:fetch_feed(url, name)
-            end,
-        })
-    end
-    return #feeds
+    return 0
 end
 
 function AlfaFeedSync:fetch_raw(url)
@@ -291,7 +443,7 @@ end
 function AlfaFeedSync:fetchArticles()
     local articles = {}
     for _, source in ipairs(self.sources) do
-        if source.fetch then
+        if source.enabled ~= false and source.fetch then
             local ok, result = pcall(source.fetch)
             if ok and type(result) == "table" then
                 for _, article in ipairs(result) do
@@ -355,13 +507,16 @@ function AlfaFeedSync:sync(export_dir)
         end
     end
     for _, source in ipairs(self.sources) do
-        if source.fetch then
+        if source.enabled ~= false and source.fetch then
             local ok, result, err = pcall(source.fetch)
             if ok and type(result) == "table" and err == nil then
                 for _, article in ipairs(result) do
                     if self:storeArticle(article) then
                         table.insert(added_articles, article)
                     end
+                end
+                if source.fetch_images ~= false then
+                    self:fetch_source_images(source, result)
                 end
             else
                 failed = failed + 1

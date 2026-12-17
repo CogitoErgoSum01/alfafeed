@@ -28,3 +28,20 @@ Notes:
 
 - Exported EPUBs carry the feed `content_html` (full `content:encoded`
   when the feed provides it, otherwise the summary/description).
+- Per-source edits made in the Feed Manager edit modal persist as
+  overrides in `<data>/alfafeed/sources.lua`, keyed by the source's
+  OPML URL, with fields `name`, `url`, `enabled` and `fetch_images`.
+  The OPML file itself is never rewritten, so hand-edits there keep
+  working. An override whose key has no OPML entry is a source added
+  in the Feed Manager and loads as a regular source; adding a URL
+  that already exists is rejected. Hand-editing an OPML URL leaves
+  its old override loading as a separate added source; remove that
+  record from `sources.lua` if unwanted.
+- Sync skips sources with `enabled` off entirely. For enabled
+  sources with `fetch_images` on, sync calls
+  `fetch_source_images(source, articles)` in `sync.lua`; that seam
+  is currently a no-op and the image pipeline (#47) fills it in.
+  With `fetch_images` off the seam is not called for that source.
+- Modal saves validate first: name must be non-empty and URL must
+  be `http://` or `https://`. Invalid input shows an error and
+  stores nothing, so the previous configuration stays in effect.

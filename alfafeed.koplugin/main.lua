@@ -757,6 +757,15 @@ function AlfaFeed:collectAllArticles()
     return all
 end
 
+function AlfaFeed:loadSyncPlugin()
+    local path = (self.path and (self.path .. "/sync.lua")) or (DataStorage:getDataDir() .. "/plugins/alfafeed.koplugin/sync.lua")
+    local ok, AlfaFeedSync = pcall(dofile, path)
+    if not ok or type(AlfaFeedSync) ~= "table" then
+        return nil, AlfaFeedSync
+    end
+    return AlfaFeedSync:new({})
+end
+
 function AlfaFeed:syncNow()
     local NetworkMgr = require("ui/network/manager")
     NetworkMgr:runWhenOnline(function()
@@ -764,16 +773,14 @@ function AlfaFeed:syncNow()
         UIManager:show(loading)
         UIManager:scheduleIn(1, function()
             UIManager:close(loading)
-            local path = (self.path and (self.path .. "/sync.lua")) or (DataStorage:getDataDir() .. "/plugins/alfafeed.koplugin/sync.lua")
-            local ok, AlfaFeedSync = pcall(dofile, path)
-            if not ok or type(AlfaFeedSync) ~= "table" then
+            local plugin, load_err = self:loadSyncPlugin()
+            if not plugin then
                 UIManager:show(InfoMessage:new{
-                    text = T(_("AlfaFeed sync unavailable: %1"), tostring(AlfaFeedSync)),
+                    text = T(_("AlfaFeed sync unavailable: %1"), tostring(load_err)),
                     timeout = 3,
                 })
                 return
             end
-            local plugin = AlfaFeedSync:new({})
             local result = plugin:sync(self.news_dir)
             self:refresh()
             UIManager:show(InfoMessage:new{
@@ -931,7 +938,6 @@ end
 
 function AlfaFeed:showSettings()
     local entries = {
-        { name = _("Add source"), icon = "plus", issue = 5 },
         { name = _("Import/export OPML"), icon = "appbar.filebrowser", issue = 30 },
         { name = _("Article expiration"), icon = "info", issue = 27 },
         { name = _("View & manage feeds"), icon = "appbar.menu", issue = 29 },
@@ -941,15 +947,21 @@ function AlfaFeed:showSettings()
     }
     local items = {}
     for idx_, entry in ipairs(entries) do
-        table.insert(items, {
-            icon = entry.icon,
-            title = entry.name,
+        local callback
+        if entry.issue == 29 then
+            callback = function() self:showFeedManager() end
+        else
             callback = function()
                 UIManager:show(InfoMessage:new{
                     text = T(_("%1: coming soon (issue #%2)"), entry.name, entry.issue),
                     timeout = 3,
                 })
-            end,
+            end
+        end
+        table.insert(items, {
+            icon = entry.icon,
+            title = entry.name,
+            callback = callback,
         })
     end
     if self.screen_widget then
@@ -958,6 +970,234 @@ function AlfaFeed:showSettings()
     end
     self.settings_widget = SettingsScreen:new{ items = items, show_parent = self }
     UIManager:show(self.settings_widget)
+end
+
+function AlfaFeed:showFeedManager()
+    local sync_plugin, load_err = self:loadSyncPlugin()
+    if not sync_plugin then
+        UIManager:show(InfoMessage:new{
+            text = T(_("AlfaFeed sync unavailable: %1"), tostring(load_err)),
+            timeout = 3,
+        })
+        return
+    end
+    if self.settings_widget then
+        UIManager:close(self.settings_widget)
+        self.settings_widget = nil
+    end
+    local items = {}
+    table.insert(items, {
+        kind = "folder",
+        title = _("Add source"),
+        meta = _("Add a feed by URL."),
+        snippet = _("Tap to add a new source."),
+        callback = function() self:openSourceEditor(sync_plugin, nil) end,
+    })
+    for i = 1, #sync_plugin.sources do
+        local source = sync_plugin.sources[i]
+        local state = (source.enabled ~= false and _("enabled") or _("disabled"))
+            .. " · " .. (source.fetch_images ~= false and _("images on") or _("images off"))
+        table.insert(items, {
+            kind = "folder",
+            title = source.name,
+            meta = source.url .. " · " .. state,
+            snippet = _("Tap to edit this source."),
+            callback = function() self:openSourceEditor(sync_plugin, source) end,
+        })
+    end
+    if #items == 0 then
+        table.insert(items, {
+            kind = "folder",
+            title = _("No sources"),
+            meta = _("No feeds configured."),
+            snippet = _("Add feeds to feeds.opml in the AlfaFeed data folder."),
+            callback = function() end,
+        })
+    end
+    self:makeScreen(T(_("Feeds · %1"), #sync_plugin.sources), items)
+    self.screen_widget.on_close = function() self:showSettings() end
+end
+
+function AlfaFeed:openSourceEditor(sync_plugin, source)
+    local ButtonDialog = require("ui/widget/buttondialog")
+    local is_new = source == nil
+    local source_url = source and (source.opml_url or source.url) or nil
+    local enabled = not source or source.enabled ~= false
+    local fetch_images = not source or source.fetch_images ~= false
+    local edited_name = source and source.name or ""
+    local edited_url = source and source.url or ""
+    local dialog
+    local function showToggles()
+        dialog = ButtonDialog:new{
+            title = T(_("%1\n%2"), edited_name, edited_url),
+            buttons = {
+                {
+                    { text = (enabled and "✓ " or "") .. _("Enabled"), callback = function()
+                        enabled = not enabled
+                        if dialog then UIManager:close(dialog) end
+                        UIManager:nextTick(showToggles)
+                    end },
+                },
+                {
+                    { text = (fetch_images and "✓ " or "") .. _("Fetch images"), callback = function()
+                        fetch_images = not fetch_images
+                        if dialog then UIManager:close(dialog) end
+                        UIManager:nextTick(showToggles)
+                    end },
+                },
+                {
+                    { text = _("Save"), callback = function()
+                        local save_ok, save_err = pcall(function()
+                            if dialog then UIManager:close(dialog) end
+                            local ok, err
+                            if is_new then
+                                ok, err = sync_plugin:add_source(
+                                    edited_name, edited_url, enabled, fetch_images)
+                            else
+                                ok, err = sync_plugin:save_source_edit(
+                                    source_url, edited_name, edited_url, enabled, fetch_images)
+                            end
+                            if not ok then
+                                UIManager:nextTick(function()
+                                    UIManager:show(InfoMessage:new{
+                                        text = T(_("Could not save source: %1"), tostring(err)),
+                                        timeout = 5,
+                                    })
+                                end)
+                                return
+                            end
+                            self:showFeedManager()
+                            UIManager:nextTick(function()
+                                UIManager:show(InfoMessage:new{
+                                    text = _("Saved."),
+                                    timeout = 3,
+                                })
+                            end)
+                        end)
+                        if not save_ok then
+                            logger.err("AlfaFeed editor save threw:", save_err)
+                            UIManager:nextTick(function()
+                                UIManager:show(InfoMessage:new{
+                                    text = T(_("Could not save source: %1"), tostring(save_err)),
+                                    timeout = 5,
+                                })
+                            end)
+                        end
+                    end },
+                    { text = _("Cancel"), callback = function()
+                        if dialog then UIManager:close(dialog) end
+                    end },
+                },
+            },
+        }
+        UIManager:show(dialog)
+    end
+    local function askUrl()
+        local url_dialog
+        url_dialog = InputDialog:new{
+            title = _("Feed URL"),
+            input = edited_url,
+            buttons = {
+                {
+                    { text = _("Cancel"), id = "close", callback = function() UIManager:close(url_dialog) end },
+                    { text = is_new and _("Add") or _("Next"), is_enter_default = true, callback = function()
+                        local cb_ok, cb_err = pcall(function()
+                            edited_url = url_dialog:getInputText() or edited_url
+                            UIManager:close(url_dialog)
+                            if is_new then
+                                local derived = edited_url:match("^https?://([^/%s]+)")
+                                if derived then derived = derived:gsub("^www%.", "") end
+                                local valid_name, valid_url = sync_plugin:validate_source_edit(
+                                    derived or edited_url, edited_url)
+                                if not valid_name then
+                                    UIManager:nextTick(function()
+                                        UIManager:show(InfoMessage:new{
+                                            text = T(_("Could not add source: %1"), tostring(valid_url)),
+                                            timeout = 5,
+                                        })
+                                    end)
+                                    return
+                                end
+                                local ok, err = sync_plugin:add_source(valid_name, valid_url, true, true)
+                                if not ok then
+                                    UIManager:nextTick(function()
+                                        UIManager:show(InfoMessage:new{
+                                            text = T(_("Could not add source: %1"), tostring(err)),
+                                            timeout = 5,
+                                        })
+                                    end)
+                                    return
+                                end
+                                self:showFeedManager()
+                                UIManager:nextTick(function()
+                                    UIManager:show(InfoMessage:new{
+                                        text = T(_("Source added: %1"), tostring(valid_name)),
+                                        timeout = 3,
+                                    })
+                                end)
+                                return
+                            end
+                            local valid_name, valid_url = sync_plugin:validate_source_edit(edited_name, edited_url)
+                            if not valid_name then
+                                UIManager:nextTick(function()
+                                    UIManager:show(InfoMessage:new{
+                                        text = T(_("Invalid source: %1"), tostring(valid_url)),
+                                        timeout = 5,
+                                    })
+                                end)
+                                return
+                            end
+                            edited_name, edited_url = valid_name, valid_url
+                            UIManager:nextTick(showToggles)
+                        end)
+                        if not cb_ok then
+                            logger.err("AlfaFeed editor url step threw:", cb_err)
+                            UIManager:nextTick(function()
+                                UIManager:show(InfoMessage:new{
+                                    text = T(_("AlfaFeed editor: %1"), tostring(cb_err)),
+                                    timeout = 5,
+                                })
+                            end)
+                        end
+                    end },
+                },
+            },
+        }
+        UIManager:show(url_dialog)
+        url_dialog:onShowKeyboard()
+    end
+    if is_new then
+        askUrl()
+        return
+    end
+    local name_dialog
+    name_dialog = InputDialog:new{
+        title = _("Feed name"),
+        input = edited_name,
+        buttons = {
+            {
+                { text = _("Cancel"), id = "close", callback = function() UIManager:close(name_dialog) end },
+                { text = _("Next"), is_enter_default = true, callback = function()
+                    local cb_ok, cb_err = pcall(function()
+                        edited_name = name_dialog:getInputText() or edited_name
+                        UIManager:close(name_dialog)
+                        UIManager:nextTick(askUrl)
+                    end)
+                    if not cb_ok then
+                        logger.err("AlfaFeed editor name step threw:", cb_err)
+                        UIManager:nextTick(function()
+                            UIManager:show(InfoMessage:new{
+                                text = T(_("AlfaFeed editor: %1"), tostring(cb_err)),
+                                timeout = 5,
+                            })
+                        end)
+                    end
+                end },
+            },
+        },
+    }
+    UIManager:show(name_dialog)
+    name_dialog:onShowKeyboard()
 end
 
 function AlfaFeed:showSources(keep_stack)
