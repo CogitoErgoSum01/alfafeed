@@ -809,6 +809,7 @@ function SettingsRow:init()
         Tap = { GestureRange:new{ ges = "tap", range = self.dimen } },
     }
     local icon_size = math.floor(self.height * 0.45)
+    local text_w = self.width - icon_size * 2 - Size.padding.large * 4
     self[1] = FrameContainer:new{
         padding = Size.padding.small,
         padding_left = Size.padding.large,
@@ -820,10 +821,13 @@ function SettingsRow:init()
                 align = "center",
                 IconWidget:new{ icon = self.icon, width = icon_size, height = icon_size, alpha = true },
                 HorizontalSpan:new{ width = Size.padding.large },
-                TextWidget:new{
-                    text = self.title,
-                    face = Font:getFace("cfont", 20),
-                    max_width = self.width - icon_size - Size.padding.large * 3,
+                LeftContainer:new{
+                    dimen = Geom:new{ w = text_w, h = self.height },
+                    TextWidget:new{
+                        text = self.title,
+                        face = Font:getFace("cfont", 20),
+                        max_width = text_w,
+                    },
                 },
                 HorizontalSpan:new{ width = Size.padding.large },
                 IconWidget:new{ icon = "chevron.right", width = icon_size, height = icon_size, alpha = true },
@@ -891,7 +895,7 @@ function SettingsScreen:build()
         dimen = Geom:new{ w = sw, h = Size.line.medium },
         background = Blitbuffer.COLOR_DARK_GRAY,
     }
-    local row_h = math.floor(Size.item.height_large * 1.35)
+    local row_h = math.floor(Size.item.height_large * 1.2)
     local rows = {}
     for _, entry in ipairs(self.items or {}) do
         table.insert(rows, SettingsRow:new{
