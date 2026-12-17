@@ -11,10 +11,9 @@ Entries:
 
 | Entry | Delivered by | Status |
 |---|---|---|
-| Add source | #5 | placeholder |
 | Import/export OPML | #30 | placeholder |
 | Article expiration | #27 | placeholder |
-| View & manage feeds | #29 | placeholder |
+| View & manage feeds | #29 | feeds list with Add source action + edit modal delivered by #48; health info and remove pending |
 | Fetch-time tag/category filtering | #26 | placeholder |
 | Storage usage | #24 | placeholder |
 | Credits & sponsorship | #28 | placeholder |
@@ -23,6 +22,15 @@ Placeholder entries show a "coming soon" message naming their issue.
 Each linked issue replaces its entry's placeholder callback with the
 real feature; the list shape does not change, so entries land
 independently without breaking the screen.
+
+The feeds list shows each configured source with its name, URL,
+enabled/disabled state and images on/off state. Its first item is
+the Add source action, which opens the same editor in create mode.
+Tapping a source row opens the edit modal (name, URL, Enabled and
+Fetch images toggles); Save persists the per-source overrides
+described in `docs/04-sync.md`.
+Closing the feeds list returns to settings. Health info and removing
+a feed remain pending under #29.
 
 Closing settings:
 

@@ -36,6 +36,7 @@ local function strip_slash(p)
 end
 
 local lfs_stub = {}
+function lfs_stub.mkdir(path) os.execute("mkdir -p " .. path) end
 function lfs_stub.attributes(path, attr)
     local p = strip_slash(path)
     local mode = nil
@@ -79,6 +80,12 @@ local function widget_module()
     end
     function M:paintTo() end
     function M:handleEvent() end
+    function M:onShowKeyboard() end
+    function M:getInputText() return self.input or "" end
+    function M:warn() end
+    function M:err() end
+    function M:info() end
+    function M:dbg() end
     return M
 end
 
@@ -289,6 +296,13 @@ local function contains_widget(w)
         if e.widget == w then return true end
     end
     return false
+end
+
+local function write_test_opml()
+    os.execute("mkdir -p " .. tmpbase .. "/alfafeed")
+    local fh = io.open(tmpbase .. "/alfafeed/feeds.opml", "w")
+    fh:write('<opml><body><outline text="HN" xmlUrl="https://x/feed"/></body></opml>')
+    fh:close()
 end
 
 local function find_button(dialog, text)
@@ -517,9 +531,9 @@ check("gear opens dedicated settings widget listing seven entries", function()
     expect(inst.screen_widget == nil, "list screen still open beneath settings")
     expect(#inst.nav_stack == 1, "nav depth changed, depth=" .. #inst.nav_stack)
     local items = inst.settings_widget.items
-    expect(items ~= nil and #items == 7, "entries=" .. tostring(items and #items))
-    expect(items[1].title == "Add source", "first entry " .. tostring(items[1].title))
-    expect(items[7].title == "Credits & sponsorship", "last entry " .. tostring(items[7].title))
+    expect(items ~= nil and #items == 6, "entries=" .. tostring(items and #items))
+    expect(items[1].title == "Import/export OPML", "first entry " .. tostring(items[1].title))
+    expect(items[6].title == "Credits & sponsorship", "last entry " .. tostring(items[6].title))
     return true
 end)
 
@@ -654,6 +668,135 @@ check("closing settings reopens a fresh list screen", function()
     expect(inst.screen_widget ~= nil and inst.screen_widget ~= list_widget, "list screen not recreated after settings close")
     expect(contains_widget(inst.screen_widget), "recreated list screen not on stack")
     expect(#inst.nav_stack == 1, "nav depth changed on close, depth=" .. #inst.nav_stack)
+    return true
+end)
+
+check("manage feeds entry opens feeds list with settings closed", function()
+    UIManager:reset()
+    write_test_opml()
+    local inst = new_instance(bfile)
+    inst.path = script_dir .. "/.."
+    inst:showSources()
+    inst.screen_widget.on_settings()
+    local entry
+    for _, item in ipairs(inst.settings_widget.items) do
+        if item.title == "View & manage feeds" then entry = item end
+    end
+    expect(entry ~= nil, "manage feeds settings entry missing")
+    entry.callback()
+    expect(inst.settings_widget == nil, "settings widget still open beneath feeds list")
+    expect(inst.screen_widget ~= nil and contains_widget(inst.screen_widget), "feeds list not on stack")
+    local hn_item
+    for _, item in ipairs(inst.screen_widget.items or {}) do
+        if item.title == "HN" then hn_item = item end
+    end
+    expect(hn_item ~= nil, "feeds list does not show HN source")
+    return true
+end)
+
+check("feed editor flow persists Fetch Images off", function()
+    UIManager:reset()
+    write_test_opml()
+    local inst = new_instance(bfile)
+    inst.path = script_dir .. "/.."
+    inst:showSources()
+    inst.screen_widget.on_settings()
+    local entry
+    for _, item in ipairs(inst.settings_widget.items) do
+        if item.title == "View & manage feeds" then entry = item end
+    end
+    expect(entry ~= nil, "manage feeds settings entry missing")
+    entry.callback()
+    local hn_item
+    for _, item in ipairs(inst.screen_widget.items) do
+        if item.title == "HN" then hn_item = item end
+    end
+    expect(hn_item ~= nil, "HN item missing in feeds list")
+    hn_item.callback()
+    local top = UIManager:getTopmostVisibleWidget()
+    expect(top ~= nil and top.title == "Feed name", "name dialog not on top after tap")
+    local next_btn = find_button(top, "Next")
+    expect(next_btn ~= nil, "name dialog Next button missing")
+    next_btn.callback()
+    UIManager:flush()
+    top = UIManager:getTopmostVisibleWidget()
+    expect(top ~= nil and top.title == "Feed URL", "URL dialog not on top")
+    next_btn = find_button(top, "Next")
+    expect(next_btn ~= nil, "URL dialog Next button missing")
+    next_btn.callback()
+    UIManager:flush()
+    top = UIManager:getTopmostVisibleWidget()
+    local toggle = find_button(top, "✓ Fetch images")
+    expect(toggle ~= nil, "Fetch images toggle missing or label not checked")
+    toggle.callback()
+    UIManager:flush()
+    top = UIManager:getTopmostVisibleWidget()
+    expect(find_button(top, "Fetch images") ~= nil, "Fetch images toggle did not reopen unchecked")
+    local save_btn = find_button(top, "Save")
+    expect(save_btn ~= nil, "Save button missing")
+    save_btn.callback()
+    UIManager:flush()
+    local refreshed_hn
+    for _, item in ipairs(inst.screen_widget.items or {}) do
+        if item.title == "HN" then refreshed_hn = item end
+    end
+    expect(refreshed_hn ~= nil and refreshed_hn.meta:find("images off", 1, true) ~= nil, "refreshed feeds list does not show images off")
+    local fresh = inst:loadSyncPlugin()
+    expect(fresh ~= nil and fresh.sources[1].fetch_images == false, "fetch_images off not persisted for fresh sync instance")
+    expect(fresh.sources[1].enabled == true, "enabled state changed unexpectedly")
+    return true
+end)
+
+check("add source action in feeds list creates a persisted source", function()
+    UIManager:reset()
+    write_test_opml()
+    local inst = new_instance(bfile)
+    inst.path = script_dir .. "/.."
+    inst:showSources()
+    inst.screen_widget.on_settings()
+    for _, item in ipairs(inst.settings_widget.items) do
+        expect(item.title ~= "Add source", "standalone Add source entry still in settings")
+    end
+    local entry
+    for _, item in ipairs(inst.settings_widget.items) do
+        if item.title == "View & manage feeds" then entry = item end
+    end
+    expect(entry ~= nil, "manage feeds settings entry missing")
+    entry.callback()
+    expect(inst.screen_widget.items[1].title == "Add source", "first feeds list item is not the Add source action")
+    inst.screen_widget.items[1].callback()
+    local top = UIManager:getTopmostVisibleWidget()
+    expect(top ~= nil and top.title == "Feed URL", "URL dialog not on top after Add source tap")
+    top.input = "https://www.baeldung.com/feed"
+    find_button(top, "Add").callback()
+    UIManager:flush()
+    local host_item
+    for _, item in ipairs(inst.screen_widget.items or {}) do
+        if item.title == "baeldung.com" then host_item = item end
+    end
+    expect(host_item ~= nil and host_item.meta:find("images on", 1, true) ~= nil, "added source not in refreshed feeds list with images on")
+    local fresh = inst:loadSyncPlugin()
+    expect(fresh ~= nil, "fresh sync instance unavailable")
+    local added
+    for _, source in ipairs(fresh.sources) do
+        if source.name == "baeldung.com" then added = source end
+    end
+    expect(added ~= nil and added.url == "https://www.baeldung.com/feed" and added.fetch_images == true and added.enabled == true, "added source not persisted for fresh sync instance")
+    return true
+end)
+
+check("added source loads without feeds.opml present", function()
+    UIManager:reset()
+    local inst = new_instance(bfile)
+    inst.path = script_dir .. "/.."
+    os.remove(tmpbase .. "/alfafeed/feeds.opml")
+    local fresh = inst:loadSyncPlugin()
+    expect(fresh ~= nil, "fresh sync instance unavailable")
+    local added
+    for _, source in ipairs(fresh.sources) do
+        if source.name == "baeldung.com" then added = source end
+    end
+    expect(added ~= nil and added.url == "https://www.baeldung.com/feed", "added source missing when feeds.opml absent")
     return true
 end)
 
