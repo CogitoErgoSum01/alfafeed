@@ -921,6 +921,70 @@ check("screen header carries the plugin logo image widget", function()
     return true
 end)
 
+check("fetch_source_images downloads embeds pending and counts outcomes", function()
+    UIManager:reset()
+    local inst = new_instance(bfile)
+    inst.path = script_dir .. "/.."
+    inst.export_dir = tmpbase .. "/src"
+    inst._fetch_image_binary = function(_s, url)
+        if url:find("good", 1, true) then return "\255\216\255\224" .. string.rep("\0", 16) end
+        return nil, "boom"
+    end
+    local sync_plugin = inst:loadSyncPlugin()
+    expect(sync_plugin ~= nil, "sync plugin unavailable")
+    sync_plugin.export_dir = tmpbase .. "/src"
+    sync_plugin._fetch_image_binary = inst._fetch_image_binary
+    local article = {
+        title = "T",
+        link = "https://good.example/t",
+        content_html = '<img src="https://good.example/a.jpg" alt="A"><img src="https://bad.example/b.jpg" alt="Bee"><img src="/rel/c.jpg">',
+    }
+    local counts = sync_plugin:fetch_source_images({ name = "s", url = "https://good.example/feed" }, { article })
+    expect(counts.fetched == 1 and counts.failed == 1 and counts.skipped == 1, "seam counts wrong: fetched=" .. tostring(counts.fetched) .. " failed=" .. tostring(counts.failed) .. " skipped=" .. tostring(counts.skipped))
+    local pending = sync_plugin._pending_images["https://good.example/t"]
+    expect(pending ~= nil and #pending == 1 and pending[1].name == "0.jpg", "pending image entry wrong")
+    local localized = sync_plugin:_localize_html(article.content_html, { ["https://good.example/a.jpg"] = "images/0.jpg" })
+    expect(localized:find('src="images/0.jpg"', 1, true) ~= nil, "localized html missing local src")
+    expect(localized:find("Bee", 1, true) ~= nil and localized:find("bad.example", 1, true) == nil, "failed image not stripped with alt kept")
+    return true
+end)
+
+check("sync cancel during images leaves disk cache unchanged and records partial", function()
+    UIManager:reset()
+    local inst = new_instance(bfile)
+    inst.path = script_dir .. "/.."
+    local sync_plugin = inst:loadSyncPlugin()
+    expect(sync_plugin ~= nil, "sync plugin unavailable")
+    sync_plugin.export_dir = tmpbase .. "/src"
+    sync_plugin._fetch_image_binary = function() return "\255\216\255\224" .. string.rep("\0", 16) end
+    sync_plugin:addSource({
+        name = "cancelme", url = "https://cancel.example/feed", enabled = true, fetch_images = true,
+        fetch = function()
+            return {{ title = "CT", url = "https://cancel.example/1", content_html = '<img src="https://cancel.example/a.jpg">' }}
+        end,
+    })
+    local cache_path = sync_plugin:cache_file()
+    local function read_all(path)
+        local fh = io.open(path, "r")
+        if not fh then return nil end
+        local data = fh:read("*a")
+        fh:close()
+        return data
+    end
+    local cache_before = read_all(cache_path)
+    local ok, err = pcall(function()
+        return sync_plugin:sync(tmpbase .. "/src", function(phase)
+            return phase ~= "Images"
+        end)
+    end)
+    expect(not ok, "sync did not abort on cancel")
+    expect(tostring(err):find("AlfaFeedSyncCancelled", 1, true) ~= nil, "abort error is not the cancel sentinel: " .. tostring(err))
+    expect(sync_plugin._sync_partial ~= nil and #sync_plugin._sync_partial.added == 1, "partial added articles not recorded")
+    expect(read_all(cache_path) == cache_before, "disk cache changed after cancel")
+    sync_plugin:_cleanup_pending_images()
+    return true
+end)
+
 print(string.format("passes=%d failures=%d", passes, failures))
 os.execute("rm -rf " .. tmpbase)
 if failures > 0 then os.exit(1) end

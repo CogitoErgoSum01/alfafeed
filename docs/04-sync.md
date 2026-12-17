@@ -38,10 +38,21 @@ Notes:
   its old override loading as a separate added source; remove that
   record from `sources.lua` if unwanted.
 - Sync skips sources with `enabled` off entirely. For enabled
-  sources with `fetch_images` on, sync calls
-  `fetch_source_images(source, articles)` in `sync.lua`; that seam
-  is currently a no-op and the image pipeline (#47) fills it in.
-  With `fetch_images` off the seam is not called for that source.
+  sources with `fetch_images` on, sync downloads article images
+  (`fetch_source_images` in `sync.lua`): remote images are fetched,
+  validated (JPEG/PNG/GIF/WebP, 2MB cap), embedded in the EPUB, and
+  chapter references rewritten to the embedded files, so articles
+  render offline. Images that fail to fetch are dropped from the
+  chapter and counted in the sync result (`images_failed`, shown in
+  the sync confirmation when above zero). With `fetch_images` off
+  no images are downloaded and remote image references are stripped
+  from   the chapter instead of rendering as broken placeholders.
+- Sync runs stages (fetch per source, images per article, EPUB
+  build per article) with live progress text and a tap-to-cancel
+  prompt (see #89). Cancelling asks whether to keep the articles
+  downloaded so far (remaining articles are built and the cache
+  saved) or roll back (EPUBs built by this run are deleted, temp
+  images cleaned, cache file left as it was before the sync).
 - Modal saves validate first: name must be non-empty and URL must
   be `http://` or `https://`. Invalid input shows an error and
   stores nothing, so the previous configuration stays in effect.

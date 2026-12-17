@@ -5,13 +5,14 @@ describe("alfafeed", function()
     local https_calls = {}
     local fake_fail = false
     local fake_body = '<rss><channel><item><title>Fake One</title><link>https://x/fake</link><description>Body</description></item></channel></rss>'
+    local fake_jpeg = "\255\216\255\224" .. string.rep("\0", 32)
     local function fake_request(calls)
         return function(req)
             table.insert(calls, req.url)
             if fake_fail then
                 return nil, "connection refused"
             end
-            req.sink(fake_body)
+            req.sink(req.url:find("%.jpg") and fake_jpeg or fake_body)
             return 1, 200, {}, "HTTP/1.1 200 OK"
         end
     end
@@ -221,7 +222,7 @@ describe("alfafeed", function()
         assert.are.equal("/tmp/news-test/Hacker Noon/A-B Test.epub", path)
     end)
 
-    it("sync exports new articles as EPUBs and not on re-sync", function()
+    it("sync exports new articles as EPUBs and re-exports missing files on re-sync", function()
         local plugin = AlfaFeedSync:new({})
         plugin.export_dir = "/tmp/news-test"
         local written = {}
@@ -236,8 +237,8 @@ describe("alfafeed", function()
         assert.are.equal("/tmp/news-test/FeedA/One.epub", written[1])
         local again = plugin:sync()
         assert.are.equal(0, again.added)
-        assert.are.equal(0, again.exported)
-        assert.are.equal(1, #written)
+        assert.are.equal(1, again.exported)
+        assert.are.equal(2, #written)
     end)
 
     local function build_epub_entries(articles)
@@ -384,7 +385,7 @@ describe("alfafeed", function()
         local image_calls = {}
         plugin.fetch_source_images = function(_, source)
             table.insert(image_calls, source.name)
-            return 1
+            return { fetched = 1, failed = 0, skipped = 0 }
         end
         local function counting_source(name, url, enabled, fetch_images)
             return {
@@ -407,6 +408,7 @@ describe("alfafeed", function()
         assert.are.equal(1, fetch_counts.images_on)
         assert.are.same({ "images_on" }, image_calls)
         assert.are.equal(2, result.added)
+        assert.are.equal(1, result.images_fetched)
     end)
 
     it("adds a source that persists without an OPML entry", function()
@@ -486,6 +488,111 @@ describe("alfafeed", function()
             catchlights = catchlights + 1
         end
         assert.are.equal(4, catchlights)
+    end)
+
+    it("extracts ordered unique image urls", function()
+        local plugin = AlfaFeedSync:new({})
+        local html = '<p>x</p><img src="https://a.example/1.jpg"><img alt="B" src="https://b.example/2.png"><img src="https://a.example/1.jpg"><img src="/rel/3.jpg">'
+        assert.are.same({ "https://a.example/1.jpg", "https://b.example/2.png", "/rel/3.jpg" }, plugin:_image_urls(html))
+    end)
+
+    it("localize rewrites fetched and strips the rest keeping alt text", function()
+        local plugin = AlfaFeedSync:new({})
+        local html = '<p>x</p><img src="https://a.example/1.jpg" alt="A"><img src="https://bad.example/2.jpg" alt="Bee"><img src="/rel/3.jpg">'
+        local out = plugin:_localize_html(html, { ["https://a.example/1.jpg"] = "images/0.jpg" })
+        assert.is_true(out:find('src="images/0.jpg"', 1, true) ~= nil)
+        assert.is_true(out:find("bad.example", 1, true) == nil)
+        assert.is_true(out:find("Bee", 1, true) ~= nil)
+        assert.is_true(out:find("/rel/3.jpg", 1, true) == nil)
+        local stripped = plugin:_localize_html(html, nil)
+        assert.is_true(stripped:find("<img", 1, true) == nil)
+        assert.is_true(stripped:find("Bee", 1, true) ~= nil)
+    end)
+
+    it("parse_feed keeps entities in content html", function()
+        local plugin = AlfaFeedSync:new({})
+        local xml = '<rss><channel><item><title>T</title><link>https://a.example/1</link>'
+            .. '<content:encoded>&lt;p&gt;&lt;img src="https://a.example/1.jpg" alt="a &quot;b&quot; c"&gt;&lt;/p&gt;</content:encoded></item></channel></rss>'
+        local articles = plugin:parse_feed(xml, "s")
+        assert.are.equal(1, #articles)
+        assert.is_true(articles[1].content_html:find("<p>", 1, true) ~= nil)
+        assert.is_true(articles[1].content_html:find('alt="a &quot;b&quot; c"', 1, true) ~= nil)
+    end)
+
+    it("localize escapes quotes in alt so following markup survives", function()
+        local plugin = AlfaFeedSync:new({})
+        local html = '<p>before</p><img src="https://a.example/1.jpg" alt=\'A "quoted" title\'><p>After</p>'
+        local out = plugin:_localize_html(html, { ["https://a.example/1.jpg"] = "images/0.jpg" })
+        assert.is_true(out:find('alt="A &quot;quoted&quot; title"', 1, true) ~= nil)
+        assert.is_true(out:find("<p>After</p>", 1, true) ~= nil)
+        local malformed = '<img src="https://a.example/1.jpg" alt="Title: "quoted" tail"><p>After</p>'
+        local out2 = plugin:_localize_html(malformed, { ["https://a.example/1.jpg"] = "images/0.jpg" })
+        assert.is_true(out2:find("<p>After</p>", 1, true) ~= nil)
+        assert.is_true(out2:find('src="images/0.jpg"', 1, true) ~= nil)
+    end)
+
+    it("fetch_source_images counts fetched failed skipped and records pending", function()
+        reset_root()
+        local plugin = AlfaFeedSync:new({})
+        plugin.export_dir = spec_root .. "/exports"
+        os.execute("mkdir -p " .. spec_root .. "/exports")
+        local article = {
+            title = "T",
+            link = "https://a.example/t",
+            content_html = '<img src="https://a.example/good.jpg"><img src="https://a.example/bad.png"><img src="/rel/c.jpg">',
+        }
+        local records = {}
+        local counts = plugin:fetch_source_images({ name = "s", url = "https://a.example/feed" }, { article }, function(phase, name, done, total)
+            table.insert(records, { phase = phase, name = name, done = done, total = total })
+            return true
+        end)
+        assert.are.equal(3, #records)
+        assert.are.equal("Images", records[3].phase)
+        assert.are.equal(3, records[3].done)
+        assert.are.equal(3, records[3].total)
+        assert.are.equal(1, counts.fetched)
+        assert.are.equal(1, counts.failed)
+        assert.are.equal(1, counts.skipped)
+        local pending = plugin._pending_images["https://a.example/t"]
+        assert.are.equal(1, #pending)
+        assert.are.equal("0.jpg", pending[1].name)
+        assert.are.equal("https://a.example/good.jpg", pending[1].url)
+    end)
+
+    it("sync abort via progress callback leaves cache unsaved and records partial", function()
+        reset_root()
+        local plugin = AlfaFeedSync:new({})
+        plugin:addSource({
+            name = "s", url = "https://x/feed", enabled = true, fetch_images = false,
+            fetch = function()
+                return {{ title = "T", url = "https://x/1", content_html = "" }}
+            end,
+        })
+        local ok, err = pcall(function()
+            return plugin:sync(nil, function() return false end)
+        end)
+        assert.is_false(ok)
+        assert.is_true(tostring(err):find("AlfaFeedSyncCancelled", 1, true) ~= nil)
+        local fh = io.open(plugin:cache_file(), "r")
+        assert.is_nil(fh)
+        if fh then fh:close() end
+    end)
+
+    it("missing epub articles helper returns cached articles without files", function()
+        reset_root()
+        os.execute("mkdir -p " .. spec_root .. "/exports/news")
+        local plugin = AlfaFeedSync:new({})
+        local present = { title = "Present", url = "https://a.example/present", source = "news" }
+        local missing = { title = "Missing", url = "https://a.example/missing", source = "news" }
+        plugin.cache = { present, missing }
+        local fh = assert(io.open(plugin:epub_path(present, spec_root .. "/exports"), "w"))
+        fh:write("x")
+        fh:close()
+        local added = { { title = "New", url = "https://a.example/new", source = "news" } }
+        local out = plugin:_missing_epub_articles(added, spec_root .. "/exports")
+        assert.are.equal(2, #out)
+        assert.are.equal("New", out[1].title)
+        assert.are.equal("Missing", out[2].title)
     end)
 
     it("ships the plugin logo identical to the canonical prototype", function()
