@@ -98,6 +98,9 @@ function UIManager:close(w)
             break
         end
     end
+    if w and type(w.onCloseWidget) == "function" then
+        w:onCloseWidget()
+    end
     if #self._window_stack == 0 then
         self.exited = true
     end
@@ -157,6 +160,7 @@ local generic_names = {
     "ui/widget/horizontalgroup",
     "ui/widget/horizontalspan",
     "ui/widget/iconbutton",
+    "ui/widget/iconwidget",
     "ui/widget/imagewidget",
     "ui/widget/infomessage",
     "ui/widget/buttondialog",
@@ -478,14 +482,16 @@ check("back chevron wiring removed", function()
     return true
 end)
 
-check("gear wiring opens settings with seven entries", function()
+check("gear opens dedicated settings widget listing seven entries", function()
     UIManager:reset()
     local inst = new_instance(bfile)
     inst:showSources()
     expect(inst.screen_widget ~= nil and inst.screen_widget.on_settings ~= nil, "settings wiring missing")
-    inst:showSettings()
-    expect(#inst.nav_stack == 2, "settings not pushed, depth=" .. #inst.nav_stack)
-    local items = inst.screen_widget.items
+    inst.screen_widget.on_settings()
+    expect(inst.settings_widget ~= nil, "settings widget missing")
+    expect(contains_widget(inst.settings_widget), "settings widget not on stack")
+    expect(#inst.nav_stack == 1, "nav depth changed, depth=" .. #inst.nav_stack)
+    local items = inst.settings_widget.items
     expect(items ~= nil and #items == 7, "entries=" .. tostring(items and #items))
     expect(items[1].title == "Add source", "first entry " .. tostring(items[1].title))
     expect(items[7].title == "Credits & sponsorship", "last entry " .. tostring(items[7].title))
@@ -496,7 +502,7 @@ check("settings entry tap shows placeholder message", function()
     UIManager:reset()
     local inst = new_instance(bfile)
     inst:showSettings()
-    inst.screen_widget.items[2].callback()
+    inst.settings_widget.items[2].callback()
     UIManager:flush()
     local found = false
     for _, e in ipairs(UIManager._window_stack) do
@@ -506,17 +512,18 @@ check("settings entry tap shows placeholder message", function()
     return true
 end)
 
-check("back on settings pops to previous screen", function()
+check("closing settings leaves previous screen and nav stack intact", function()
     UIManager:reset()
     local inst = new_instance(bfile)
     inst:showSources()
     inst.screen_widget.on_settings()
-    expect(#inst.nav_stack == 2, "depth before back=" .. #inst.nav_stack)
-    local handled = inst.screen_widget:onCloseWidget()
-    expect(handled == true, "back key not handled by settings")
-    expect(#inst.nav_stack == 1, "depth after back=" .. #inst.nav_stack)
-    expect(inst.nav_stack[1].kind ~= "settings", "previous kind=" .. tostring(inst.nav_stack[1].kind))
-    expect(inst.screen_widget ~= nil, "previous screen not re-rendered")
+    inst.settings_widget.close_button.callback()
+    UIManager:flush()
+    expect(not contains_widget(inst.settings_widget), "settings still on stack after close tap")
+    expect(contains_widget(inst.screen_widget), "previous screen gone after settings close")
+    expect(#inst.nav_stack == 1, "nav depth changed on close, depth=" .. #inst.nav_stack)
+    inst.screen_widget:onCloseWidget()
+    expect(#inst.nav_stack == 1, "programmatic close hook popped nav stack")
     return true
 end)
 

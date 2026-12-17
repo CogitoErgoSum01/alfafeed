@@ -1,8 +1,12 @@
 # Settings screen
 
 The gear glyph (`appbar.settings`) in the top bar's right-side cluster
-opens the settings screen, pushed over the current AlfaFeed screen.
-Tapping it lists every configuration area in one place:
+opens a dedicated settings widget over the current AlfaFeed screen.
+It is not a feed-explorer screen: full-width rows with a leading icon,
+the entry name and a trailing chevron, divider lines between rows,
+and no pagination footer.
+
+Entries:
 
 | Entry | Delivered by | Status |
 |---|---|---|
@@ -19,11 +23,11 @@ Each linked issue replaces its entry's placeholder callback with the
 real feature; the list shape does not change, so entries land
 independently without breaking the screen.
 
-Navigation from settings:
+Closing settings:
 
-- Device Back (where bound) pops the settings state and returns to
-  the previous screen. The pop never empties the navigation stack, so
-  it cannot exit KOReader.
-- The home button returns to the sources home as everywhere else.
-- The close button keeps its existing behaviour on every screen
+- The close button and the device Back key (where bound) close only
+  the settings widget. The AlfaFeed screen underneath is untouched,
+  so closing settings can never exit KOReader or disturb the
+  navigation stack.
+- Every other AlfaFeed screen keeps its existing close behaviour
   (tracked separately in #31).

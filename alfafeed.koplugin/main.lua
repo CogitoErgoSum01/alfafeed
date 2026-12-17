@@ -11,6 +11,7 @@ local GestureRange = require("ui/gesturerange")
 local HorizontalGroup = require("ui/widget/horizontalgroup")
 local HorizontalSpan = require("ui/widget/horizontalspan")
 local IconButton = require("ui/widget/iconbutton")
+local IconWidget = require("ui/widget/iconwidget")
 local ImageWidget = require("ui/widget/imagewidget")
 local InfoMessage = require("ui/widget/infomessage")
 local InputContainer = require("ui/widget/container/inputcontainer")
@@ -335,7 +336,6 @@ local NewsScreen = InputContainer:extend{
     view_mode = "blog",
     on_home = nil,
     on_settings = nil,
-    on_back_key = nil,
     on_close = nil,
     on_search = nil,
     on_toggle_view = nil,
@@ -501,9 +501,6 @@ function NewsScreen:onShowingReader()
 end
 
 function NewsScreen:onCloseWidget()
-    if self.on_back_key and self.on_back_key() then
-        return true
-    end
     UIManager:setDirty(nil, "full")
 end
 
@@ -600,6 +597,10 @@ function AlfaFeed:open()
 end
 
 function AlfaFeed:closeScreen()
+    if self.settings_widget then
+        UIManager:close(self.settings_widget)
+        self.settings_widget = nil
+    end
     if self.screen_widget then
         UIManager:close(self.screen_widget)
         self.screen_widget = nil
@@ -610,7 +611,6 @@ function AlfaFeed:refresh()
     local cur = self.nav_stack[#self.nav_stack]
     if not cur then self:showSources() return end
     if cur.kind == "search" then self:showSearchResults(cur.query, true) return end
-    if cur.kind == "settings" then self:showSettings(true) return end
     if self.view_mode == "folders" then
         if cur.kind == "source" then self:showSource(cur.source, true) return end
         self:showSources(true)
@@ -634,15 +634,6 @@ end
 function AlfaFeed:goHome()
     self.nav_stack = {}
     self:showSources()
-end
-
-function AlfaFeed:popNavigation()
-    if #self.nav_stack <= 1 then
-        return false
-    end
-    table.remove(self.nav_stack)
-    self:refresh()
-    return true
 end
 
 function AlfaFeed:listSources()
@@ -785,7 +776,7 @@ function AlfaFeed:syncNow()
     end)
 end
 
-function AlfaFeed:makeScreen(title, items, on_back_key)
+function AlfaFeed:makeScreen(title, items)
     self:closeScreen()
     local screen
     screen = NewsScreen:new{
@@ -794,7 +785,6 @@ function AlfaFeed:makeScreen(title, items, on_back_key)
         view_mode = self.view_mode,
         on_home = function() self:goHome() end,
         on_settings = function() self:showSettings() end,
-        on_back_key = on_back_key,
         on_close = function() self:closeScreen() end,
         on_search = function() self:openSearch() end,
         on_filter = function() self:openViewFilterDialog() end,
@@ -805,25 +795,142 @@ function AlfaFeed:makeScreen(title, items, on_back_key)
     UIManager:show(screen)
 end
 
-function AlfaFeed:showSettings(keep_stack)
-    if not keep_stack then
-        self:push({ kind = "settings" }, false)
+local SettingsRow = InputContainer:extend{
+    width = nil,
+    height = nil,
+    icon = nil,
+    title = "",
+    on_tap = nil,
+}
+
+function SettingsRow:init()
+    self.dimen = Geom:new{ x = 0, y = 0, w = self.width, h = self.height }
+    self.ges_events = {
+        Tap = { GestureRange:new{ ges = "tap", range = self.dimen } },
+    }
+    local icon_size = math.floor(self.height * 0.45)
+    self[1] = FrameContainer:new{
+        padding = Size.padding.small,
+        padding_left = Size.padding.large,
+        padding_right = Size.padding.large,
+        bordersize = 0,
+        background = Blitbuffer.COLOR_WHITE,
+        VerticalGroup:new{
+            HorizontalGroup:new{
+                align = "center",
+                IconWidget:new{ icon = self.icon, width = icon_size, height = icon_size, alpha = true },
+                HorizontalSpan:new{ width = Size.padding.large },
+                TextWidget:new{
+                    text = self.title,
+                    face = Font:getFace("cfont", 20),
+                    max_width = self.width - icon_size - Size.padding.large * 3,
+                },
+                HorizontalSpan:new{ width = Size.padding.large },
+                IconWidget:new{ icon = "chevron.right", width = icon_size, height = icon_size, alpha = true },
+            },
+            LineWidget:new{
+                dimen = Geom:new{ w = self.width - 2 * Size.padding.large, h = Size.line.thin },
+                background = Blitbuffer.COLOR_LIGHT_GRAY,
+            },
+        },
+    }
+end
+
+function SettingsRow:onTap(_, ges)
+    if ges and ges.pos and self.dimen and self.dimen:contains(ges.pos) then
+        if self.on_tap then self.on_tap() end
+        return true
     end
+end
+
+local SettingsScreen = InputContainer:extend{
+    items = nil,
+    show_parent = nil,
+    close_button = nil,
+}
+
+function SettingsScreen:init()
+    self.dimen = Geom:new{ x = 0, y = 0, w = Screen:getWidth(), h = Screen:getHeight() }
+    if Device:hasKeys() then
+        self.key_events.Close = { { Device.input.group.Back } }
+    end
+    self:build()
+end
+
+function SettingsScreen:build()
+    local sw, sh = Screen:getWidth(), Screen:getHeight()
+    local pad = Size.padding.large
+    local btn_size = Size.item.height_default
+    self.close_button = IconButton:new{
+        icon = "close",
+        width = btn_size,
+        height = btn_size,
+        callback = function() UIManager:close(self) end,
+        show_parent = self,
+    }
+    local title_widget = TextWidget:new{ text = _("Settings"), face = Font:getFace("cfont", 22) }
+    local title_w = title_widget:getSize().w
+    local used_w = btn_size + Size.padding.small + title_w + Size.padding.large + btn_size
+    local spacer_w = math.max(0, sw - 2 * pad - used_w)
+    local top_bar = FrameContainer:new{
+        padding = Size.padding.small,
+        padding_left = pad,
+        padding_right = pad,
+        bordersize = 0,
+        background = Blitbuffer.COLOR_WHITE,
+        HorizontalGroup:new{
+            align = "center",
+            IconWidget:new{ icon = "appbar.settings", width = btn_size, height = btn_size, alpha = true },
+            HorizontalSpan:new{ width = Size.padding.small },
+            title_widget,
+            HorizontalSpan:new{ width = spacer_w },
+            self.close_button,
+        },
+    }
+    local sep = LineWidget:new{
+        dimen = Geom:new{ w = sw, h = Size.line.medium },
+        background = Blitbuffer.COLOR_DARK_GRAY,
+    }
+    local row_h = math.floor(Size.item.height_large * 1.35)
+    local rows = {}
+    for _, entry in ipairs(self.items or {}) do
+        table.insert(rows, SettingsRow:new{
+            width = sw,
+            height = row_h,
+            icon = entry.icon,
+            title = entry.title,
+            on_tap = entry.callback,
+        })
+    end
+    self[1] = FrameContainer:new{
+        padding = 0,
+        bordersize = 0,
+        background = Blitbuffer.COLOR_WHITE,
+        width = sw,
+        height = sh,
+        VerticalGroup:new{
+            top_bar,
+            sep,
+            VerticalGroup:new(rows),
+        },
+    }
+end
+
+function AlfaFeed:showSettings()
     local entries = {
-        { name = _("Add source"), issue = 5 },
-        { name = _("Import/export OPML"), issue = 30 },
-        { name = _("Article expiration"), issue = 27 },
-        { name = _("View & manage feeds"), issue = 29 },
-        { name = _("Fetch-time tag/category filtering"), issue = 26 },
-        { name = _("Storage usage"), issue = 24 },
-        { name = _("Credits & sponsorship"), issue = 28 },
+        { name = _("Add source"), icon = "plus", issue = 5 },
+        { name = _("Import/export OPML"), icon = "appbar.filebrowser", issue = 30 },
+        { name = _("Article expiration"), icon = "info", issue = 27 },
+        { name = _("View & manage feeds"), icon = "appbar.menu", issue = 29 },
+        { name = _("Fetch-time tag/category filtering"), icon = "appbar.search", issue = 26 },
+        { name = _("Storage usage"), icon = "info", issue = 24 },
+        { name = _("Credits & sponsorship"), icon = "star.full", issue = 28 },
     }
     local items = {}
     for idx_, entry in ipairs(entries) do
         table.insert(items, {
-            kind = "settings",
+            icon = entry.icon,
             title = entry.name,
-            meta = T(_("Issue #%1"), entry.issue),
             callback = function()
                 UIManager:show(InfoMessage:new{
                     text = T(_("%1: coming soon (issue #%2)"), entry.name, entry.issue),
@@ -832,7 +939,8 @@ function AlfaFeed:showSettings(keep_stack)
             end,
         })
     end
-    self:makeScreen(_("Settings"), items, function() return self:popNavigation() end)
+    self.settings_widget = SettingsScreen:new{ items = items, show_parent = self }
+    UIManager:show(self.settings_widget)
 end
 
 function AlfaFeed:showSources(keep_stack)
