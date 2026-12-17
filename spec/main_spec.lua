@@ -488,6 +488,16 @@ describe("alfafeed", function()
         assert.are.equal(4, catchlights)
     end)
 
+    it("ships the plugin logo identical to the canonical prototype", function()
+        local function read(path)
+            local f = assert(io.open(path, "r"))
+            local content = f:read("*a")
+            f:close()
+            return content
+        end
+        assert.are.equal(read("docs/assets/logo-prototype.svg"), read("alfafeed.koplugin/logo.svg"))
+    end)
+
     it("embeds the logo prototype in the README header", function()
         local f = assert(io.open("README.md", "r"))
         local readme = f:read("*a")
