@@ -1,8 +1,8 @@
-# AlfaFeed
-
-<img src="docs/assets/logo-prototype.svg" alt="AlfaFeed logo" width="160">
-
-AlfaFeed is a KOReader plugin that lets you explore, organize and read your RSS feed news on your e-ink device.
+<div align="center">
+  <img src="docs/assets/logo-prototype.svg" alt="AlfaFeed logo" width="160">
+  <h1>AlfaFeed</h1>
+  <p>AlfaFeed is a KOReader plugin that lets you explore, organize and read your RSS feed news on your e-ink device.</p>
+</div>
 
 ## Main features
 
