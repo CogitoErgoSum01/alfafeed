@@ -34,10 +34,15 @@ local _ = require("gettext")
 local Screen = Device.screen
 local T = require("ffi/util").template
 
-local NewsReader = WidgetContainer:extend{
-    name = "newsreader",
+local SETTINGS_FILE_NAME = "alfafeed.lua"
+local CATEGORIES_FILE_NAME = "alfafeed_categories.lua"
+local COVERS_DIR_NAME = "alfafeed_covers"
+local DOWNLOADS_DIR_NAME = "alfafeed_downloads"
+
+local AlfaFeed = WidgetContainer:extend{
+    name = "alfafeed",
     settings = nil,
-    settings_file = DataStorage:getSettingsDir() .. "/newsreader.lua",
+    settings_file = DataStorage:getSettingsDir() .. "/" .. SETTINGS_FILE_NAME,
     news_dir = nil,
     view_mode = "blog", -- folders | list | blog
     active_filter = nil,
@@ -143,7 +148,7 @@ local function epubCoverImage(path)
         end
         if not first then reader:close() return end
         local base = basename(path):gsub("%.[^%.]+$", ""):gsub("[^%w%-]", "_")
-        local dir = DataStorage:getDataDir() .. "/cache/newsreader_covers/"
+        local dir = DataStorage:getDataDir() .. "/cache/" .. COVERS_DIR_NAME .. "/"
         util.makePath(dir)
         local dest = dir .. base .. "_" .. tostring(fileMtime(path)) .. ".png"
         if lfs.attributes(dest, "mode") == "file" then cached = dest reader:close() return end
@@ -508,7 +513,7 @@ function NewsScreen:paintTo(bb, x, y)
     InputContainer.paintTo(self, bb, x, y)
 end
 
-function NewsReader:init()
+function AlfaFeed:init()
     self.settings = LuaSettings:open(self.settings_file)
     self.news_dir = normalizePath(self.settings:readSetting("news_dir")) or self:detectDefaultDir()
     self.view_mode = self.settings:readSetting("view_mode") or "blog"
@@ -518,26 +523,21 @@ function NewsReader:init()
     self.ui.menu:registerToMainMenu(self)
 end
 
-function NewsReader:detectDefaultDir()
-    local candidates = { DataStorage:getFullDataDir() .. "/news/", "/mnt/us/koreader/news/" }
-    for idx_, p in ipairs(candidates) do
-        if p and lfs.attributes(p, "mode") == "directory" then return p end
-    end
-    return DataStorage:getFullDataDir() .. "/news/"
+function AlfaFeed:detectDefaultDir()
+    return DataStorage:getFullDataDir() .. "/" .. DOWNLOADS_DIR_NAME .. "/"
 end
 
-function NewsReader:saveSettings()
+function AlfaFeed:saveSettings()
     self.settings:saveSetting("news_dir", self.news_dir)
     self.settings:saveSetting("view_mode", self.view_mode)
     self.settings:saveSetting("active_filter", self.active_filter)
     self.settings:flush()
 end
 
-function NewsReader:loadCategoryMap()
+function AlfaFeed:loadCategoryMap()
     self.category_map = { by_source = {}, categories = {} }
     local candidates = {
-        DataStorage:getSettingsDir() .. "/newsreader_categories.lua",
-        "/mnt/us/koreader/settings/newsreader_categories.lua",
+        DataStorage:getSettingsDir() .. "/" .. CATEGORIES_FILE_NAME,
     }
     for idx_, p in ipairs(candidates) do
         local ok, t = pcall(dofile, p)
@@ -549,13 +549,13 @@ function NewsReader:loadCategoryMap()
     end
 end
 
-function NewsReader:categoryForSource(source_name)
+function AlfaFeed:categoryForSource(source_name)
     local m = self.category_map and self.category_map.by_source or {}
     local n = tostring(source_name or "")
     return m[n] or m[lower(n)] or m[stripExt(n)]
 end
 
-function NewsReader:availableCategories()
+function AlfaFeed:availableCategories()
     local seen, out = {}, {}
     for idx_, cat in pairs(self.category_map and self.category_map.by_source or {}) do
         local c = tostring(cat)
@@ -565,7 +565,7 @@ function NewsReader:availableCategories()
     return out
 end
 
-function NewsReader:itemMatchesFilter(source_name)
+function AlfaFeed:itemMatchesFilter(source_name)
     local f = self.active_filter
     if not f or not f.value or f.value == "" then return true end
     if f.kind == "source" then return lower(source_name) == lower(f.value) end
@@ -576,33 +576,33 @@ function NewsReader:itemMatchesFilter(source_name)
     return true
 end
 
-function NewsReader:filterLabel()
+function AlfaFeed:filterLabel()
     local f = self.active_filter
     if not f or not f.value or f.value == "" then return _("all") end
     return (f.kind or "filter") .. ":" .. f.value
 end
 
-function NewsReader:addToMainMenu(menu_items)
-    menu_items.newsreader = {
+function AlfaFeed:addToMainMenu(menu_items)
+    menu_items.alfafeed = {
         text = _("AlfaFeed"),
         sorting_hint = "tools",
         callback = function() self:open() end,
     }
 end
 
-function NewsReader:open()
+function AlfaFeed:open()
     self.nav_stack = {}
     self:showSources()
 end
 
-function NewsReader:closeScreen()
+function AlfaFeed:closeScreen()
     if self.screen_widget then
         UIManager:close(self.screen_widget)
         self.screen_widget = nil
     end
 end
 
-function NewsReader:refresh()
+function AlfaFeed:refresh()
     local cur = self.nav_stack[#self.nav_stack]
     if not cur then self:showSources() return end
     if cur.kind == "search" then self:showSearchResults(cur.query, true) return end
@@ -621,12 +621,12 @@ function NewsReader:refresh()
     self:showSources()
 end
 
-function NewsReader:push(state, render_now)
+function AlfaFeed:push(state, render_now)
     table.insert(self.nav_stack, state)
     if render_now ~= false then self:refresh() end
 end
 
-function NewsReader:goBack()
+function AlfaFeed:goBack()
     if #self.nav_stack <= 1 then
         self:closeScreen()
         return
@@ -635,12 +635,12 @@ function NewsReader:goBack()
     self:refresh()
 end
 
-function NewsReader:goHome()
+function AlfaFeed:goHome()
     self.nav_stack = {}
     self:showSources()
 end
 
-function NewsReader:listSources()
+function AlfaFeed:listSources()
     local out = {}
     local dir = normalizePath(self.news_dir)
     if not dir or lfs.attributes(dir, "mode") ~= "directory" then return out end
@@ -670,7 +670,7 @@ function NewsReader:listSources()
     return out
 end
 
-function NewsReader:collectArticles(source_path, source_name)
+function AlfaFeed:collectArticles(source_path, source_name)
     local items = {}
     if not source_path or lfs.attributes(source_path, "mode") ~= "directory" then return items end
     for entry in lfs.dir(source_path) do
@@ -708,7 +708,7 @@ function NewsReader:collectArticles(source_path, source_name)
     return items
 end
 
-function NewsReader:collectAllArticles()
+function AlfaFeed:collectAllArticles()
     local all = {}
     local dir = normalizePath(self.news_dir)
     if not dir or lfs.attributes(dir, "mode") ~= "directory" then return all end
@@ -753,23 +753,23 @@ function NewsReader:collectAllArticles()
     return all
 end
 
-function NewsReader:syncNow()
+function AlfaFeed:syncNow()
     local NetworkMgr = require("ui/network/manager")
     NetworkMgr:runWhenOnline(function()
         local loading = InfoMessage:new{ text = _("Syncing news…") }
         UIManager:show(loading)
         UIManager:scheduleIn(1, function()
             UIManager:close(loading)
-            local path = (self.path and (self.path .. "/sync.lua")) or (DataStorage:getDataDir() .. "/plugins/news-hub.koplugin/main.lua")
-            local ok, NewsHub = pcall(dofile, path)
-            if not ok or type(NewsHub) ~= "table" then
+            local path = (self.path and (self.path .. "/sync.lua")) or (DataStorage:getDataDir() .. "/plugins/alfafeed.koplugin/sync.lua")
+            local ok, AlfaFeedSync = pcall(dofile, path)
+            if not ok or type(AlfaFeedSync) ~= "table" then
                 UIManager:show(InfoMessage:new{
-                    text = T(_("AlfaFeed sync unavailable: %1"), tostring(NewsHub)),
+                    text = T(_("AlfaFeed sync unavailable: %1"), tostring(AlfaFeedSync)),
                     timeout = 3,
                 })
                 return
             end
-            local plugin = NewsHub:new({})
+            local plugin = AlfaFeedSync:new({})
             local result = plugin:sync(self.news_dir)
             self:refresh()
             UIManager:show(InfoMessage:new{
@@ -780,7 +780,7 @@ function NewsReader:syncNow()
     end)
 end
 
-function NewsReader:makeScreen(title, items)
+function AlfaFeed:makeScreen(title, items)
     self:closeScreen()
     local screen
     screen = NewsScreen:new{
@@ -799,7 +799,7 @@ function NewsReader:makeScreen(title, items)
     UIManager:show(screen)
 end
 
-function NewsReader:showSources(keep_stack)
+function AlfaFeed:showSources(keep_stack)
     if not keep_stack then self.nav_stack = {{kind="sources"}} end
     local sources = self:listSources()
     if self.view_mode == "list" or self.view_mode == "blog" then
@@ -831,7 +831,7 @@ function NewsReader:showSources(keep_stack)
     self:makeScreen(T(_("News · %1 sources"), #sources), items)
 end
 
-function NewsReader:showSource(source, keep_stack)
+function AlfaFeed:showSource(source, keep_stack)
     if not keep_stack then self.nav_stack = {{kind="source", source=source}} end
     local items = {}
     local articles = self:collectArticles(source.path, source.name)
@@ -839,13 +839,13 @@ function NewsReader:showSource(source, keep_stack)
     self:makeScreen(T(_("%1 · %2 items"), source.name, #items), items)
 end
 
-function NewsReader:showAllArticles(keep_stack)
+function AlfaFeed:showAllArticles(keep_stack)
     if not keep_stack then self.nav_stack = {{kind="all"}} end
     local items = self:collectAllArticles()
     self:makeScreen(T(_("All articles · %1"), #items), items)
 end
 
-function NewsReader:showSearchResults(query, keep_stack)
+function AlfaFeed:showSearchResults(query, keep_stack)
     if not keep_stack then self.nav_stack = {{kind="search", query=query}} end
     local all = self:collectAllArticles()
     local items = {}
@@ -857,7 +857,7 @@ function NewsReader:showSearchResults(query, keep_stack)
     self:makeScreen(T(_("Search: %1 (%2)"), query, #items), items)
 end
 
-function NewsReader:openSearch()
+function AlfaFeed:openSearch()
     local dialog
     dialog = InputDialog:new{
         title = _("Search news"),
@@ -878,7 +878,7 @@ function NewsReader:openSearch()
     dialog:onShowKeyboard()
 end
 
-function NewsReader:openViewFilterDialog()
+function AlfaFeed:openViewFilterDialog()
     local ButtonDialog = require("ui/widget/buttondialog")
     local dialog
     local function apply()
@@ -918,7 +918,7 @@ function NewsReader:openViewFilterDialog()
     UIManager:show(dialog)
 end
 
-function NewsReader:isNewsEpub(path)
+function AlfaFeed:isNewsEpub(path)
     if not path then return false end
     if not lower(path):match("%.epub$") then return false end
     local dir = normalizePath(self.news_dir)
@@ -926,7 +926,7 @@ function NewsReader:isNewsEpub(path)
     return path:sub(1, #dir) == dir
 end
 
-function NewsReader:nextArticlePath(current)
+function AlfaFeed:nextArticlePath(current)
     local dir = dirname(current) .. "/"
     local source = basename(dir:gsub("/+$", ""))
     local items = self:collectArticles(dir, source)
@@ -940,7 +940,7 @@ function NewsReader:nextArticlePath(current)
     return nil
 end
 
-function NewsReader:prevArticlePath(current)
+function AlfaFeed:prevArticlePath(current)
     local dir = dirname(current) .. "/"
     local source = basename(dir:gsub("/+$", ""))
     local items = self:collectArticles(dir, source)
@@ -954,7 +954,7 @@ function NewsReader:prevArticlePath(current)
     return nil
 end
 
-function NewsReader:backToNewsList()
+function AlfaFeed:backToNewsList()
     self:closeEndDocumentWidgets()
     self:open()
     local ReaderUI = require("apps/reader/readerui")
@@ -962,7 +962,7 @@ function NewsReader:backToNewsList()
     if reader then UIManager:close(reader) end
 end
 
-function NewsReader:closeEndDocumentWidgets()
+function AlfaFeed:closeEndDocumentWidgets()
     local stack = UIManager._window_stack
     if type(stack) == "table" then
         for idx_ = #stack, 1, -1 do
@@ -981,7 +981,7 @@ function NewsReader:closeEndDocumentWidgets()
     end
 end
 
-function NewsReader:showEndOfArticleDialog(current, prev_path, next_path)
+function AlfaFeed:showEndOfArticleDialog(current, prev_path, next_path)
     local ButtonDialog = require("ui/widget/buttondialog")
     local dialog
     local function closeDialog()
@@ -1022,7 +1022,7 @@ function NewsReader:showEndOfArticleDialog(current, prev_path, next_path)
     return dialog
 end
 
-function NewsReader:onEndOfBook()
+function AlfaFeed:onEndOfBook()
     local document = self.ui and self.ui.document
     if not document or not self:isNewsEpub(document.file) then return end
     local current = document.file
@@ -1036,14 +1036,14 @@ function NewsReader:onEndOfBook()
     return true
 end
 
-function NewsReader:openArticle(path)
+function AlfaFeed:openArticle(path)
     if not path then return end
     self:closeScreen()
     local ReaderUI = require("apps/reader/readerui")
     ReaderUI:showReader(path)
 end
 
-function NewsReader:openFolderInFM(path)
+function AlfaFeed:openFolderInFM(path)
     if not path then return end
     local FileManager = require("apps/filemanager/filemanager")
     if FileManager.instance then
@@ -1053,7 +1053,7 @@ function NewsReader:openFolderInFM(path)
     end
 end
 
-function NewsReader:showArticleActions(path, title)
+function AlfaFeed:showArticleActions(path, title)
     local ButtonDialog = require("ui/widget/buttondialog")
     local dialog
     dialog = ButtonDialog:new{
@@ -1073,7 +1073,7 @@ function NewsReader:showArticleActions(path, title)
     return true
 end
 
-function NewsReader:confirmDelete(path)
+function AlfaFeed:confirmDelete(path)
     local ConfirmBox = require("ui/widget/confirmbox")
     UIManager:show(ConfirmBox:new{
         text = T(_("Delete this article?\n\n%1"), BD.filename(basename(path))),
@@ -1090,4 +1090,4 @@ function NewsReader:confirmDelete(path)
     })
 end
 
-return NewsReader
+return AlfaFeed

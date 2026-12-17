@@ -24,8 +24,10 @@ else
     end
 end
 
-local NewsHub = WidgetContainer:extend({
-    name = "news-hub",
+local DATA_DIR_NAME = "alfafeed"
+
+local AlfaFeedSync = WidgetContainer:extend({
+    name = "alfafeed",
 })
 
 local MAX_PER_FEED = 20
@@ -60,7 +62,7 @@ local function xml_tag(block, tag)
     return xml_unescape(cdata or value)
 end
 
-function NewsHub:init()
+function AlfaFeedSync:init()
     self.digest_count = 3
     self.max_per_feed = MAX_PER_FEED
     self.sources = {}
@@ -71,13 +73,13 @@ function NewsHub:init()
     self:load_opml_sources()
 end
 
-function NewsHub:data_dir()
+function AlfaFeedSync:data_dir()
     local _ = self
     local DataStorage = runtime_require("datastorage")
     if not DataStorage then
         return nil
     end
-    local dir = DataStorage:getDataDir() .. "/news-hub"
+    local dir = DataStorage:getDataDir() .. "/" .. DATA_DIR_NAME
     local lfs = runtime_require("libs/libkoreader-lfs")
     if lfs then
         lfs.mkdir(dir)
@@ -85,7 +87,8 @@ function NewsHub:data_dir()
     return dir
 end
 
-function NewsHub:cache_file()
+
+function AlfaFeedSync:cache_file()
     local dir = self:data_dir()
     if not dir then
         return nil
@@ -93,7 +96,7 @@ function NewsHub:cache_file()
     return dir .. "/cache.lua"
 end
 
-function NewsHub:save_cache()
+function AlfaFeedSync:save_cache()
     local path = self:cache_file()
     local LuaSettings = runtime_require("luasettings")
     if not path or not LuaSettings then
@@ -107,7 +110,7 @@ function NewsHub:save_cache()
     return true
 end
 
-function NewsHub:load_cache()
+function AlfaFeedSync:load_cache()
     local path = self:cache_file()
     local LuaSettings = runtime_require("luasettings")
     if not path or not LuaSettings then
@@ -135,7 +138,7 @@ function NewsHub:load_cache()
     end
 end
 
-function NewsHub:parse_opml(content)
+function AlfaFeedSync:parse_opml(content)
     local _ = self
     local feeds = {}
     if type(content) ~= "string" then
@@ -151,7 +154,7 @@ function NewsHub:parse_opml(content)
     return feeds
 end
 
-function NewsHub:load_opml_sources()
+function AlfaFeedSync:load_opml_sources()
     local dir = self:data_dir()
     if not dir then
         return 0
@@ -178,7 +181,7 @@ function NewsHub:load_opml_sources()
     return #feeds
 end
 
-function NewsHub:fetch_raw(url)
+function AlfaFeedSync:fetch_raw(url)
     local _ = self
     local ltn12 = runtime_require("ltn12")
     local socketutil = runtime_require("socketutil")
@@ -211,7 +214,7 @@ function NewsHub:fetch_raw(url)
     return table.concat(sink)
 end
 
-function NewsHub:parse_feed(xml, source_name)
+function AlfaFeedSync:parse_feed(xml, source_name)
     local _ = self
     local articles = {}
     if type(xml) ~= "string" then
@@ -249,7 +252,7 @@ function NewsHub:parse_feed(xml, source_name)
     return articles
 end
 
-function NewsHub:fetch_feed(url, source_name)
+function AlfaFeedSync:fetch_feed(url, source_name)
     local xml, err = self:fetch_raw(url)
     if not xml then
         return {}, err
@@ -261,7 +264,7 @@ function NewsHub:fetch_feed(url, source_name)
     return articles
 end
 
-function NewsHub:normalize_article(article)
+function AlfaFeedSync:normalize_article(article)
     local _ = self
     if type(article) ~= "table" then
         return article
@@ -271,21 +274,21 @@ function NewsHub:normalize_article(article)
     return article
 end
 
-function NewsHub:addSource(source)
+function AlfaFeedSync:addSource(source)
     table.insert(self.sources, source)
 end
 
-function NewsHub:getDigestCount()
+function AlfaFeedSync:getDigestCount()
     return self.digest_count
 end
 
-function NewsHub:setDigestCount(n)
+function AlfaFeedSync:setDigestCount(n)
     if type(n) == "number" and n > 0 then
         self.digest_count = math.floor(n)
     end
 end
 
-function NewsHub:fetchArticles()
+function AlfaFeedSync:fetchArticles()
     local articles = {}
     for _, source in ipairs(self.sources) do
         if source.fetch then
@@ -306,7 +309,7 @@ function NewsHub:fetchArticles()
     return articles
 end
 
-function NewsHub:articleKey(article)
+function AlfaFeedSync:articleKey(article)
     local _ = self
     if type(article) ~= "table" then
         return nil
@@ -314,7 +317,7 @@ function NewsHub:articleKey(article)
     return article.url or article.link or article.id or article.title
 end
 
-function NewsHub:storeArticle(article)
+function AlfaFeedSync:storeArticle(article)
     self:normalize_article(article)
     local key = self:articleKey(article)
     if key == nil or self.cache_keys[key] then
@@ -325,7 +328,7 @@ function NewsHub:storeArticle(article)
     return true
 end
 
-function NewsHub:queueOffline(article)
+function AlfaFeedSync:queueOffline(article)
     if type(article) == "table" then
         self:normalize_article(article)
         table.insert(self.offline_queue, article)
@@ -333,7 +336,7 @@ function NewsHub:queueOffline(article)
     end
 end
 
-function NewsHub:getCachedArticles()
+function AlfaFeedSync:getCachedArticles()
     local out = {}
     for i, article in ipairs(self.cache) do
         out[i] = article
@@ -341,7 +344,7 @@ function NewsHub:getCachedArticles()
     return out
 end
 
-function NewsHub:sync(export_dir)
+function AlfaFeedSync:sync(export_dir)
     local added_articles = {}
     local failed = 0
     local queued = self.offline_queue
@@ -370,7 +373,7 @@ function NewsHub:sync(export_dir)
     return { added = #added_articles, total = #self.cache, exported = exported, failed = failed }
 end
 
-function NewsHub:export_articles(articles, export_dir)
+function AlfaFeedSync:export_articles(articles, export_dir)
     local exported = 0
     for _, article in ipairs(articles) do
         local path = self:epub_path(article, export_dir)
@@ -381,7 +384,7 @@ function NewsHub:export_articles(articles, export_dir)
     return exported
 end
 
-function NewsHub:make_dir(dir)
+function AlfaFeedSync:make_dir(dir)
     local _ = self
     local util = runtime_require("util")
     if util and util.makePath then
@@ -389,7 +392,7 @@ function NewsHub:make_dir(dir)
     end
 end
 
-function NewsHub:buildEPUB(articles, output_path)
+function AlfaFeedSync:buildEPUB(articles, output_path)
     local _ = self
     local has_archiver, Archiver = pcall(require, "ffi/archiver")
     if has_archiver and Archiver.Writer then
@@ -441,7 +444,7 @@ function NewsHub:buildEPUB(articles, output_path)
     return false
 end
 
-function NewsHub:getPickerItems()
+function AlfaFeedSync:getPickerItems()
     local articles = self.cache
     if #articles == 0 then
         articles = self:fetchArticles()
@@ -460,7 +463,7 @@ function NewsHub:getPickerItems()
     return items
 end
 
-function NewsHub:news_dir(export_dir)
+function AlfaFeedSync:news_dir(export_dir)
     if export_dir then
         return (export_dir:gsub("/+$", ""))
     end
@@ -474,7 +477,7 @@ function NewsHub:news_dir(export_dir)
     return DataStorage:getDataDir() .. "/news"
 end
 
-function NewsHub:epub_path(article, export_dir)
+function AlfaFeedSync:epub_path(article, export_dir)
     local base = self:news_dir(export_dir)
     if not base then
         return nil
@@ -492,4 +495,4 @@ function NewsHub:epub_path(article, export_dir)
     return dir .. "/" .. title .. ".epub"
 end
 
-return NewsHub
+return AlfaFeedSync

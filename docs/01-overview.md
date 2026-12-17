@@ -1,6 +1,6 @@
 # Overview
 
-News Hub is an RSS reader for KOReader: fetch feeds, cache articles offline, and read in a full-height, card-based UI.
+AlfaFeed is an RSS reader for KOReader: fetch feeds, cache articles offline, and read in a full-height, card-based UI.
 
 Flow: load OPML → fetch feeds → cache thumbnails → list cards (views, filters, order) → open reader (minutes-to-read, font/size, images).
 

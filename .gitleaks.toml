@@ -1,4 +1,4 @@
-title = "news-hub gitleaks config"
+title = "alfafeed gitleaks config"
 
 [allowlist]
 description = "example placeholders"

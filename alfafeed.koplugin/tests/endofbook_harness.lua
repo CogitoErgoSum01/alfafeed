@@ -2,7 +2,7 @@ local script = arg[0] or ""
 local script_dir = script:match("^(.*)/[^/]+$") or "."
 local plugin_path = script_dir .. "/../main.lua"
 
-local tmpbase = "/tmp/newsreader-eoa-test"
+local tmpbase = "/tmp/alfafeed-eoa-test"
 os.execute("rm -rf " .. tmpbase)
 os.execute("mkdir -p " .. tmpbase .. "/src")
 os.execute("mkdir -p " .. tmpbase .. "/solo")
@@ -174,6 +174,21 @@ package.preload["util"] = function()
     return m
 end
 package.preload["ui/uimanager"] = function() return UIManager end
+package.preload["luasettings"] = function()
+    local store = {}
+    return {
+        _store = store,
+        open = function(_, path)
+            store[path] = store[path] or {}
+            local data = store[path]
+            return {
+                readSetting = function(_, k) return data[k] end,
+                saveSetting = function(_, k, v) data[k] = v end,
+                flush = function() return true end,
+            }
+        end,
+    }
+end
 package.preload["libs/libkoreader-lfs"] = function() return lfs_stub end
 package.preload["apps/reader/readerui"] = function() return ReaderUIStub end
 package.preload["apps/filemanager/filemanager"] = function() return { instance = nil } end
@@ -223,10 +238,10 @@ package.preload["device"] = function()
     }
 end
 
-local NewsReader = dofile(plugin_path)
+local AlfaFeed = dofile(plugin_path)
 
 local function new_instance(file)
-    local inst = setmetatable({}, { __index = NewsReader })
+    local inst = setmetatable({}, { __index = AlfaFeed })
     inst.news_dir = tmpbase .. "/"
     inst.view_mode = "list"
     inst.active_filter = nil
@@ -411,11 +426,11 @@ check("rename menu entry and fullname are AlfaFeed, entry opens list", function(
     UIManager:show(reader)
     local items = {}
     inst:addToMainMenu(items)
-    expect(items.newsreader ~= nil, "no newsreader menu entry")
-    expect(items.newsreader.text == "AlfaFeed", "menu text is " .. tostring(items.newsreader.text))
+    expect(items.alfafeed ~= nil, "no alfafeed menu entry")
+    expect(items.alfafeed.text == "AlfaFeed", "menu text is " .. tostring(items.alfafeed.text))
     local meta = dofile(script_dir .. "/../_meta.lua")
     expect(meta.fullname == "AlfaFeed", "fullname is " .. tostring(meta.fullname))
-    items.newsreader.callback()
+    items.alfafeed.callback()
     UIManager:flush()
     expect(inst.screen_widget ~= nil and contains_widget(inst.screen_widget), "entry did not open list")
     return true
@@ -432,6 +447,29 @@ check("regression non-news epub untouched", function()
     expect(ret == nil, "expected nil return, got " .. tostring(ret))
     expect(inst.eoa_dialog == nil, "dialog shown for non-news file")
     expect(contains_widget(reader), "stack changed")
+    return true
+end)
+
+check("settings file defaults to alfafeed.lua and fresh init uses defaults", function()
+    expect(AlfaFeed.settings_file:sub(-("/alfafeed.lua"):len()) == "/alfafeed.lua", "settings_file is " .. tostring(AlfaFeed.settings_file))
+    local LS = require("luasettings")
+    local inst = setmetatable({}, { __index = AlfaFeed })
+    inst.ui = { menu = { registerToMainMenu = function() end } }
+    inst:init()
+    expect(inst.view_mode == "blog", "view_mode is " .. tostring(inst.view_mode))
+    expect(inst.news_dir == tmpbase .. "/alfafeed_downloads/", "news_dir is " .. tostring(inst.news_dir))
+    expect(LS._store[tmpbase .. "/settings/alfafeed.lua"] ~= nil, "alfafeed settings store missing")
+    return true
+end)
+
+check("alfafeed categories file is read", function()
+    os.execute("mkdir -p " .. tmpbase .. "/settings")
+    local fh = assert(io.open(tmpbase .. "/settings/alfafeed_categories.lua", "w"))
+    fh:write('return { by_source = { SrcA = "Tech" }, categories = { "Tech" } }')
+    fh:close()
+    local inst = new_instance(bfile)
+    inst:loadCategoryMap()
+    expect(inst:categoryForSource("SrcA") == "Tech", "category is " .. tostring(inst:categoryForSource("SrcA")))
     return true
 end)
 
