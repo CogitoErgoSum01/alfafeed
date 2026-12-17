@@ -946,6 +946,25 @@ function AlfaFeed:showSettings()
     end
     self.settings_widget = SettingsScreen:new{ items = items, show_parent = self }
     UIManager:show(self.settings_widget)
+    local function repaint_settings()
+        if self.settings_widget == nil then
+            return
+        end
+        local on_stack = false
+        for _, window in ipairs(UIManager._window_stack) do
+            if window.widget == self.settings_widget then
+                on_stack = true
+                break
+            end
+        end
+        if not on_stack then
+            self.settings_widget = nil
+            return
+        end
+        UIManager:setDirty(self.settings_widget, "full")
+        UIManager:scheduleIn(1, repaint_settings)
+    end
+    UIManager:scheduleIn(0.3, repaint_settings)
 end
 
 function AlfaFeed:showSources(keep_stack)
