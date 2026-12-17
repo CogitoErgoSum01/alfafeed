@@ -873,6 +873,54 @@ check("empty blog view builds footer and No items state", function()
     return true
 end)
 
+check("screen header carries the plugin logo image widget", function()
+    UIManager:reset()
+    local inst = new_instance(bfile)
+    inst.path = script_dir .. "/.."
+    inst.view_mode = "list"
+    inst:makeScreen("Empty", {})
+    local function contains_logo(node, seen)
+        if type(node) ~= "table" or seen[node] then return false end
+        seen[node] = true
+        if type(node.file) == "string" and node.file:match("logo%.svg$") then return true end
+        for _, child in pairs(node) do
+            if contains_logo(child, seen) then return true end
+        end
+        return false
+    end
+    expect(contains_logo(inst.screen_widget, {}), "no logo image widget in screen tree")
+    local function contains_home(node, seen)
+        if type(node) ~= "table" or seen[node] then return false end
+        seen[node] = true
+        if node.icon == "home" then return true end
+        for _, child in pairs(node) do
+            if contains_home(child, seen) then return true end
+        end
+        return false
+    end
+    expect(not contains_home(inst.screen_widget, {}), "home glyph still present next to logo")
+    local function find_logo_tap(node, seen)
+        if type(node) ~= "table" or seen[node] then return nil end
+        seen[node] = true
+        if type(node.onTap) == "function" and type(node[1]) == "table" and type(node[1].file) == "string" and node[1].file:match("logo%.svg$") then
+            return node
+        end
+        for _, child in pairs(node) do
+            local found = find_logo_tap(child, seen)
+            if found then return found end
+        end
+        return nil
+    end
+    local logo_tap = find_logo_tap(inst.screen_widget, {})
+    expect(logo_tap ~= nil, "logo tap container missing from screen tree")
+    logo_tap.dimen.contains = function() return true end
+    local home_taps = 0
+    inst.screen_widget.on_home = function() home_taps = home_taps + 1 end
+    local consumed = logo_tap.onTap(logo_tap, nil, { ges = "tap", pos = { x = 1, y = 1 } })
+    expect(consumed == true and home_taps == 1, "logo tap with dispatch args did not fire on_home")
+    return true
+end)
+
 print(string.format("passes=%d failures=%d", passes, failures))
 os.execute("rm -rf " .. tmpbase)
 if failures > 0 then os.exit(1) end

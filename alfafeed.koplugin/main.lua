@@ -367,11 +367,36 @@ function NewsScreen:build()
 
     local gap_w = Screen:scaleBySize(16)
     local edge_w = Screen:scaleBySize(20)
-    local left_group = HorizontalGroup:new{
-        align = "center",
-        HorizontalSpan:new{ width = edge_w },
-        iconBtn("home", function() if self.on_home then self.on_home() end end),
-    }
+    local logo_widget
+    if self.logo_path then
+        local fh = io.open(self.logo_path, "r")
+        if fh then
+            fh:close()
+            local logo_image = makeImage(self.logo_path, Size.item.height_large, Size.item.height_large)
+            if logo_image then
+                local logo_dimen = Geom:new{ w = Size.item.height_large, h = Size.item.height_large }
+                logo_widget = InputContainer:new{
+                    dimen = logo_dimen,
+                    ges_events = { Tap = { GestureRange:new{ ges = "tap", range = logo_dimen } } },
+                    logo_image,
+                }
+                logo_widget.onTap = function(_, _, ges)
+                    if ges and ges.pos and logo_dimen:contains(ges.pos) then
+                        if self.on_home then self.on_home() end
+                        return true
+                    end
+                end
+            end
+        end
+    end
+    local left_children = { HorizontalSpan:new{ width = edge_w } }
+    if logo_widget then
+        table.insert(left_children, logo_widget)
+    else
+        table.insert(left_children, iconBtn("home", function() if self.on_home then self.on_home() end end))
+    end
+    left_children.align = "center"
+    local left_group = HorizontalGroup:new(left_children)
     local right_group = HorizontalGroup:new{
         align = "center",
         Button:new{
@@ -799,6 +824,8 @@ function AlfaFeed:makeScreen(title, items)
         title = title,
         items = items,
         view_mode = self.view_mode,
+        logo_path = (self.path and (self.path .. "/logo.svg"))
+            or (DataStorage:getDataDir() .. "/plugins/alfafeed.koplugin/logo.svg"),
         on_home = function() self:goHome() end,
         on_settings = function() self:showSettings() end,
         on_close = function() self:closeScreen() end,

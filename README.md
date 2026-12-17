@@ -54,7 +54,7 @@ On ZenOS/ZenUI, AlfaFeed can live in the file browser navbar like a built-in des
 3. Pick **AlfaFeed** in the plugin picker.
 4. Tap the AlfaFeed tab in the navbar to open the article list; close it (the X button) to return to the file browser.
 
-This needs a ZenOS/ZenUI build with custom navbar tabs (verified on ZenOS 4.4.1). On plain KOReader nothing changes: open AlfaFeed from the menu as usual.
+This needs a ZenOS/ZenUI build with custom navbar tabs (verified on ZenOS 4.4.1). On plain KOReader nothing changes: open AlfaFeed from the menu as usual. The logo also appears in the AlfaFeed screen header; KOReader's plugin manager and the Storefront/ZenPM listings do not accept plugin-supplied icons, so no logo appears there.
 
 ## Troubleshooting
 
