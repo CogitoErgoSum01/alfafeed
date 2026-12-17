@@ -1,4 +1,4 @@
 # Contributing
 
 Small PRs, one concern each. English docs, KOReader/Lua terms stay verbatim.
-Run `luacheck news-hub.koplugin` and `busted spec` before pushing. Never commit `.env`, keys, or feed credentials.
+Run `luacheck alfafeed.koplugin/sync.lua alfafeed.koplugin/_meta.lua` and `busted spec` before pushing. Never commit `.env`, keys, or feed credentials.

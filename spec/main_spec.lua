@@ -1,5 +1,5 @@
-describe("news-hub", function()
-    local NewsHub = dofile("alfafeed.koplugin/sync.lua")
+describe("alfafeed", function()
+    local AlfaFeedSync = dofile("alfafeed.koplugin/sync.lua")
 
     local http_calls = {}
     local https_calls = {}
@@ -37,6 +37,49 @@ describe("news-hub", function()
     package.loaded["socket.http"] = nil
     package.loaded["ssl.https"] = nil
     package.loaded["ltn12"] = nil
+    local spec_root = "/tmp/alfafeed-spec-root"
+    local function reset_root()
+        os.execute("rm -rf " .. spec_root)
+        os.execute("mkdir -p " .. spec_root)
+    end
+    package.preload["datastorage"] = function()
+        return {
+            getDataDir = function() return spec_root end,
+            getSettingsDir = function() return spec_root .. "/settings" end,
+            getFullDataDir = function() return spec_root end,
+        }
+    end
+    package.preload["libs/libkoreader-lfs"] = function()
+        return {
+            mkdir = function(p) os.execute("mkdir -p " .. p) end,
+            attributes = function(p, attr)
+                local fh = io.open(p, "r")
+                if fh then
+                    fh:close()
+                    if attr == "mode" then return "file" end
+                end
+                return nil
+            end,
+        }
+    end
+    package.preload["luasettings"] = function()
+        return {
+            open = function(_, path)
+                local data = {}
+                local ok, loaded = pcall(dofile, path)
+                if ok and type(loaded) == "table" then data = loaded end
+                return {
+                    readSetting = function(_, k) return data[k] end,
+                    saveSetting = function(_, k, v) data[k] = v end,
+                    flush = function() return true end,
+                }
+            end,
+        }
+    end
+    package.loaded["datastorage"] = nil
+    package.loaded["luasettings"] = nil
+    package.loaded["libs/libkoreader-lfs"] = nil
+    reset_root()
     local function reset_calls()
         while #http_calls > 0 do
             table.remove(http_calls)
@@ -48,12 +91,12 @@ describe("news-hub", function()
     end
 
     it("defaults to 3 articles", function()
-        local plugin = NewsHub:new({})
+        local plugin = AlfaFeedSync:new({})
         assert.are.equal(3, plugin:getDigestCount())
     end)
 
     it("rejects non-positive counts", function()
-        local plugin = NewsHub:new({})
+        local plugin = AlfaFeedSync:new({})
         plugin:setDigestCount(0)
         assert.are.equal(3, plugin:getDigestCount())
         plugin:setDigestCount(5)
@@ -61,7 +104,7 @@ describe("news-hub", function()
     end)
 
     it("fetches up to digest_count articles", function()
-        local plugin = NewsHub:new({})
+        local plugin = AlfaFeedSync:new({})
         plugin:addSource({ fetch = function() return {{title="A"}, {title="B"}, {title="C"}, {title="D"}} end })
         local articles = plugin:fetchArticles()
         assert.are.equal(3, #articles)
@@ -69,7 +112,7 @@ describe("news-hub", function()
     end)
 
     it("skips dead sources", function()
-        local plugin = NewsHub:new({})
+        local plugin = AlfaFeedSync:new({})
         plugin:addSource({ fetch = function() error("dead") end })
         plugin:addSource({ fetch = function() return {{title="OK"}} end })
         local articles = plugin:fetchArticles()
@@ -78,7 +121,7 @@ describe("news-hub", function()
     end)
 
     it("builds picker items", function()
-        local plugin = NewsHub:new({})
+        local plugin = AlfaFeedSync:new({})
         plugin:addSource({ fetch = function() return {{title="First"}, {title="Second"}} end })
         plugin:setDigestCount(2)
         local items = plugin:getPickerItems()
@@ -87,7 +130,7 @@ describe("news-hub", function()
     end)
 
     it("sync merges fresh articles into cache", function()
-        local plugin = NewsHub:new({})
+        local plugin = AlfaFeedSync:new({})
         plugin:addSource({ fetch = function() return {{title="A", url="https://x/a"}, {title="B", url="https://x/b"}} end })
         local result = plugin:sync()
         assert.are.equal(2, result.added)
@@ -96,7 +139,7 @@ describe("news-hub", function()
     end)
 
     it("sync deduplicates on re-sync", function()
-        local plugin = NewsHub:new({})
+        local plugin = AlfaFeedSync:new({})
         plugin:addSource({ fetch = function() return {{title="A", url="https://x/a"}} end })
         plugin:sync()
         local result = plugin:sync()
@@ -105,7 +148,7 @@ describe("news-hub", function()
     end)
 
     it("sync flushes offline queue without loss", function()
-        local plugin = NewsHub:new({})
+        local plugin = AlfaFeedSync:new({})
         plugin:addSource({ fetch = function() return {} end })
         plugin:queueOffline({title="Q", url="https://x/q"})
         local result = plugin:sync()
@@ -115,7 +158,7 @@ describe("news-hub", function()
     end)
 
     it("parses RSS items", function()
-        local plugin = NewsHub:new({})
+        local plugin = AlfaFeedSync:new({})
         local xml = '<rss><channel><item><title>One &amp; Two</title><link>https://x/1</link><pubDate>Mon, 01 Jan 2024 00:00:00 GMT</pubDate><description>Summary</description></item></channel></rss>'
         local articles = plugin:parse_feed(xml, "FeedName")
         assert.are.equal(1, #articles)
@@ -125,7 +168,7 @@ describe("news-hub", function()
     end)
 
     it("parses Atom entries", function()
-        local plugin = NewsHub:new({})
+        local plugin = AlfaFeedSync:new({})
         local xml = '<feed><entry><title>Atom One</title><link href="https://x/a1"/><published>2024-01-01T00:00:00Z</published><summary>Sum</summary></entry></feed>'
         local articles = plugin:parse_feed(xml, "AtomFeed")
         assert.are.equal(1, #articles)
@@ -133,7 +176,7 @@ describe("news-hub", function()
     end)
 
     it("parses OPML feeds", function()
-        local plugin = NewsHub:new({})
+        local plugin = AlfaFeedSync:new({})
         local feeds = plugin:parse_opml('<opml><body><outline text="HN" xmlUrl="https://x/feed"/></body></opml>')
         assert.are.equal(1, #feeds)
         assert.are.equal("HN", feeds[1].name)
@@ -141,7 +184,7 @@ describe("news-hub", function()
     end)
 
     it("picker items come from synced cache", function()
-        local plugin = NewsHub:new({})
+        local plugin = AlfaFeedSync:new({})
         plugin:addSource({ fetch = function() return {{title="Cached", url="https://x/c"}} end })
         plugin:sync()
         plugin:addSource({ fetch = function() return {{title="Live", url="https://x/live"}} end })
@@ -151,13 +194,13 @@ describe("news-hub", function()
     end)
 
     it("epub path uses news source folder", function()
-        local plugin = NewsHub:new({})
+        local plugin = AlfaFeedSync:new({})
         local path = plugin:epub_path({title="A/B Test", source="Hacker Noon"}, "/tmp/news-test")
         assert.are.equal("/tmp/news-test/Hacker Noon/A-B Test.epub", path)
     end)
 
     it("sync exports new articles as EPUBs and not on re-sync", function()
-        local plugin = NewsHub:new({})
+        local plugin = AlfaFeedSync:new({})
         plugin.export_dir = "/tmp/news-test"
         local written = {}
         plugin.buildEPUB = function(_, articles, path)
@@ -190,7 +233,7 @@ describe("news-hub", function()
                 end,
             },
         }
-        local plugin = NewsHub:new({})
+        local plugin = AlfaFeedSync:new({})
         local ok, result = pcall(plugin.buildEPUB, plugin, articles, "article.epub")
         package.loaded["ffi/archiver"] = old_archiver
         assert.is_true(ok)
@@ -212,7 +255,7 @@ describe("news-hub", function()
     end)
 
     it("sync skips dead sources", function()
-        local plugin = NewsHub:new({})
+        local plugin = AlfaFeedSync:new({})
         plugin:addSource({ fetch = function() error("dead") end })
         plugin:addSource({ fetch = function() return {{title="OK", url="https://x/ok"}} end })
         local result = plugin:sync()
@@ -222,7 +265,7 @@ describe("news-hub", function()
 
     it("uses socket.http for http URLs", function()
         reset_calls()
-        local plugin = NewsHub:new({})
+        local plugin = AlfaFeedSync:new({})
         local articles = plugin:fetch_feed("http://example.com/feed.xml", "T")
         assert.are.equal(1, #http_calls)
         assert.are.equal(0, #https_calls)
@@ -232,7 +275,7 @@ describe("news-hub", function()
 
     it("uses ssl.https for https URLs", function()
         reset_calls()
-        local plugin = NewsHub:new({})
+        local plugin = AlfaFeedSync:new({})
         local articles = plugin:fetch_feed("https://example.com/feed.xml", "T")
         assert.are.equal(1, #https_calls)
         assert.are.equal(0, #http_calls)
@@ -242,7 +285,7 @@ describe("news-hub", function()
     it("sync counts failed sources", function()
         reset_calls()
         fake_fail = true
-        local plugin = NewsHub:new({})
+        local plugin = AlfaFeedSync:new({})
         plugin:addSource({
             name = "Dead",
             url = "http://example.com/dead.xml",
@@ -255,4 +298,12 @@ describe("news-hub", function()
         assert.are.equal(0, result.added)
         assert.are.equal(1, result.failed)
     end)
+
+    it("uses the alfafeed data dir", function()
+        reset_root()
+        local plugin = AlfaFeedSync:new({})
+        assert.are.equal(spec_root .. "/alfafeed", plugin:data_dir())
+        assert.are.equal(spec_root .. "/alfafeed/cache.lua", plugin:cache_file())
+    end)
+
 end)
