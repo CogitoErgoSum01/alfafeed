@@ -87,19 +87,23 @@ function ScreenStub:getWidth() return self._w end
 function ScreenStub:getHeight() return self._h end
 function ScreenStub:scaleBySize(n) return n end
 
+local dispatch_event
+
 local UIManager = { _window_stack = {}, _queue = {}, exited = false }
 function UIManager:show(w)
     table.insert(self._window_stack, { widget = w })
+    dispatch_event(w, "Show")
 end
 function UIManager:close(w)
+    if w then
+        dispatch_event(w, "FlushSettings")
+        dispatch_event(w, "CloseWidget")
+    end
     for i = #self._window_stack, 1, -1 do
         if self._window_stack[i].widget == w then
             table.remove(self._window_stack, i)
             break
         end
-    end
-    if w and type(w.onCloseWidget) == "function" then
-        w:onCloseWidget()
     end
     if #self._window_stack == 0 then
         self.exited = true
@@ -134,6 +138,25 @@ function UIManager:reset()
     self._window_stack = {}
     self._queue = {}
     self.exited = false
+end
+
+dispatch_event = function(widget, name, ...)
+    local handler = widget["on" .. name]
+    if type(handler) == "function" then
+        return handler(widget, ...)
+    end
+end
+
+local function press_close_key()
+    local top = UIManager:getTopmostVisibleWidget()
+    if not top or not top.key_events then
+        return nil
+    end
+    local seq = top.key_events.Close
+    if not seq then
+        return nil
+    end
+    return dispatch_event(top, seq.event or "Close")
 end
 
 local ReaderUIStub = { instance = nil, opened = nil }
@@ -523,8 +546,73 @@ check("closing settings leaves previous screen and nav stack intact", function()
     expect(not contains_widget(inst.settings_widget), "settings still on stack after close tap")
     expect(contains_widget(inst.screen_widget), "previous screen gone after settings close")
     expect(#inst.nav_stack == 1, "nav depth changed on close, depth=" .. #inst.nav_stack)
-    inst.screen_widget:onCloseWidget()
+    UIManager:close(inst.screen_widget)
     expect(#inst.nav_stack == 1, "programmatic close hook popped nav stack")
+    return true
+end)
+
+check("Show dispatched after widget inserted on stack", function()
+    UIManager:reset()
+    local seen_on_stack = false
+    local decoy = { onShow = function(self) seen_on_stack = contains_widget(self) end }
+    UIManager:show(decoy)
+    expect(seen_on_stack, "onShow ran before insertion or not at all")
+    return true
+end)
+
+check("close dispatches FlushSettings then CloseWidget before removal", function()
+    UIManager:reset()
+    local order = {}
+    local seen_on_stack = false
+    local decoy = {
+        onFlushSettings = function() table.insert(order, "flush") end,
+        onCloseWidget = function(self)
+            table.insert(order, "closewidget")
+            seen_on_stack = contains_widget(self)
+        end,
+    }
+    UIManager:show(decoy)
+    UIManager:close(decoy)
+    expect(order[1] == "flush" and order[2] == "closewidget", "dispatch order wrong: " .. table.concat(order, ","))
+    expect(seen_on_stack, "CloseWidget ran after stack removal")
+    expect(not contains_widget(decoy), "widget still on stack after close")
+    return true
+end)
+
+check("#66 shape detection: nav side effect in onCloseWidget corrupts landing", function()
+    UIManager:reset()
+    local parent = {}
+    local shaped = { onCloseWidget = function() UIManager:close(parent) end }
+    UIManager:show(parent)
+    UIManager:show(shaped)
+    UIManager:close(shaped)
+    local landed_ok = contains_widget(parent) and not contains_widget(shaped)
+    expect(not landed_ok, "#66 regression shape passed the landing assertion undetected")
+    return true
+end)
+
+check("device Back Close key reaches onClose handler of widget with binding", function()
+    UIManager:reset()
+    local decoy = { key_events = { Close = { { "Back" } } } }
+    local handled = false
+    decoy.onClose = function(self)
+        handled = true
+        UIManager:close(self)
+    end
+    UIManager:show(decoy)
+    press_close_key()
+    expect(handled, "onClose handler not reached via Close key")
+    expect(not contains_widget(decoy), "widget still on stack after Back close")
+    return true
+end)
+
+check("device Back on settings screen is unhandled (no onClose handler defined)", function()
+    UIManager:reset()
+    local inst = new_instance(bfile)
+    inst:showSources()
+    inst.screen_widget.on_settings()
+    local result = press_close_key()
+    expect(result == nil, "unexpected Back handling appeared on settings screen")
     return true
 end)
 
