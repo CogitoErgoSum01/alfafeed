@@ -15,6 +15,7 @@ local IconWidget = require("ui/widget/iconwidget")
 local ImageWidget = require("ui/widget/imagewidget")
 local InfoMessage = require("ui/widget/infomessage")
 local InputContainer = require("ui/widget/container/inputcontainer")
+local FocusManager = require("ui/widget/focusmanager")
 local InputDialog = require("ui/widget/inputdialog")
 local LeftContainer = require("ui/widget/container/leftcontainer")
 local LineWidget = require("ui/widget/linewidget")
@@ -269,10 +270,19 @@ function Row:init()
         end
     end
 
+    if not left_widget and self.item and self.item.icon_path then
+        local iw = math.floor(self.height * 0.45)
+        local img = makeImage(self.item.icon_path, iw, iw)
+        if img then
+            left_w = iw
+            left_widget = CenterContainer:new{ dimen = Geom:new{ w = iw, h = self.height }, img }
+        end
+    end
+
     local text_w = inner_w - (left_w > 0 and (left_w + Size.padding.large) or 0)
-    local title = (self.item and self.item.title) or ""
+    local title = (self.item and not self.item.hide_title and self.item.title) or ""
     local meta = (self.item and self.item.meta) or ""
-    local snippet = (self.item and self.item.snippet) or ""
+    local snippet = (self.item and not self.item.hide_snippet and self.item.snippet) or ""
 
     local title_face = Font:getFace("smallinfofontbold", 18)
     local meta_face = Font:getFace("xx_smallinfofont", 14)
@@ -474,7 +484,7 @@ function NewsScreen:build()
             { logo = self.logo_path, icon = "home", callback = function() if self.on_home then self.on_home() end end },
         },
         right = self.navbar_right or {
-            { text = _("Sync"), callback = function() if self.on_sync then self.on_sync() end end },
+            { icon = "cre.render.reload", callback = function() if self.on_sync then self.on_sync() end end },
             { icon = "appbar.search", callback = function() if self.on_search then self.on_search() end end },
             { icon = "appbar.menu", callback = function() if self.on_filter then self.on_filter() end end },
             { icon = "appbar.settings", callback = function() if self.on_settings then self.on_settings() end end },
@@ -488,7 +498,7 @@ function NewsScreen:build()
 
     local sep = LineWidget:new{ dimen = Geom:new{ w = sw, h = Size.line.medium }, background = Blitbuffer.COLOR_DARK_GRAY }
 
-    local row_h = (self.view_mode == "blog") and math.floor(sh * 0.21) or Screen:scaleBySize(58)
+    local row_h = (self.view_mode == "blog") and math.floor(sh * 0.21) or Screen:scaleBySize(48)
     local pager_probe = TextWidget:new{ text = "1 / 1", face = Font:getFace("smallinfofont") }
     local footer_h = math.max(btn_size, pager_probe:getSize().h) + Size.padding.small * 2
     local list_h = sh - top_bar:getSize().h - sep:getSize().h - footer_h
@@ -504,7 +514,7 @@ function NewsScreen:build()
         local item = all_items[idx_]
         if item.kind == "article" and item.path then
             ensureItemSnippet(item)
-            if self.view_mode == "blog" then ensureItemCover(item) end
+            if self.view_mode == "blog" and not item.hide_image then ensureItemCover(item) end
         end
         table.insert(rows, Row:new{
             width = sw,
@@ -628,10 +638,60 @@ function AlfaFeed:loadCategoryMap()
     end
 end
 
+function AlfaFeed:saveCategoryMap()
+    if not self.category_map then
+        return
+    end
+    local path = DataStorage:getSettingsDir() .. "/" .. CATEGORIES_FILE_NAME
+    local settings = LuaSettings:open(path)
+    settings:saveSetting("by_source", self.category_map.by_source or {})
+    settings:saveSetting("categories", self.category_map.categories or {})
+    settings:flush()
+end
+
+function AlfaFeed:saveCategoryForSource(old_name, new_name, category)
+    if not self.category_map then
+        self:loadCategoryMap()
+    end
+    local m = self.category_map.by_source
+    local function clear(name)
+        if not name then
+            return
+        end
+        m[name] = nil
+        m[lower(name)] = nil
+        m[stripExt(name)] = nil
+    end
+    if old_name and old_name ~= new_name then
+        clear(old_name)
+    end
+    clear(new_name)
+    if category and category ~= "" then
+        m[new_name] = category
+    end
+    self:saveCategoryMap()
+end
+
 function AlfaFeed:categoryForSource(source_name)
     local m = self.category_map and self.category_map.by_source or {}
     local n = tostring(source_name or "")
     return m[n] or m[lower(n)] or m[stripExt(n)]
+end
+
+function AlfaFeed:sourceDisplayFlags(source_name)
+    if not self._display_sync_plugin then
+        local plugin = self:loadSyncPlugin()
+        if not plugin then
+            return {}
+        end
+        self._display_sync_plugin = plugin
+    end
+    for _, s in ipairs(self._display_sync_plugin.sources) do
+        if s.name == source_name then
+            return s
+        end
+    end
+    return {}
 end
 
 function AlfaFeed:availableCategories()
@@ -778,6 +838,7 @@ function AlfaFeed:collectArticles(source_path, source_name)
                     local mtime = fileMtime(full)
                     local title = stripExt(entry)
                     local cat = self:categoryForSource(source)
+                    local flags = self:sourceDisplayFlags(source)
                     local meta = source .. " · " .. ageText(mtime)
                     if cat and cat ~= "" then meta = meta .. " · " .. cat end
                     table.insert(items, {
@@ -787,6 +848,9 @@ function AlfaFeed:collectArticles(source_path, source_name)
                         path = full,
                         source = source,
                         mtime = mtime,
+                        hide_title = flags.show_title == false,
+                        hide_snippet = flags.show_description == false,
+                        hide_image = flags.show_image == false,
                         callback = function() self:openArticle(full) end,
                         hold_callback = function() self:showArticleActions(full, title) return true end,
                     })
@@ -818,6 +882,7 @@ function AlfaFeed:collectAllArticles()
                         local mtime = fileMtime(full)
                         local title = stripExt(entry)
                         local cat = self:categoryForSource(source)
+                        local flags = self:sourceDisplayFlags(source)
                         local meta = source .. " · " .. ageText(mtime)
                         if cat and cat ~= "" then meta = meta .. " · " .. cat end
                         table.insert(all, {
@@ -827,6 +892,9 @@ function AlfaFeed:collectAllArticles()
                             path = full,
                             source = source,
                             mtime = mtime,
+                            hide_title = flags.show_title == false,
+                            hide_snippet = flags.show_description == false,
+                            hide_image = flags.show_image == false,
                             callback = function() self:openArticle(full) end,
                             hold_callback = function() self:showArticleActions(full, title) return true end,
                         })
@@ -1283,23 +1351,21 @@ function AlfaFeed:showFeedManager()
         UIManager:close(self.settings_widget)
         self.settings_widget = nil
     end
+    self._display_sync_plugin = nil
     local items = {}
-    table.insert(items, {
-        kind = "folder",
-        title = _("Add source"),
-        meta = _("Add a feed by URL."),
-        snippet = _("Tap to add a new source."),
-        callback = function() self:openSourceEditor(sync_plugin, nil) end,
-    })
     for i = 1, #sync_plugin.sources do
         local source = sync_plugin.sources[i]
         local state = (source.enabled ~= false and _("enabled") or _("disabled"))
             .. " · " .. (source.fetch_images ~= false and _("images on") or _("images off"))
+        if sync_plugin:source_is_broken(source) then
+            state = state .. " · " .. _("broken")
+        end
         table.insert(items, {
             kind = "folder",
             title = source.name,
             meta = source.url .. " · " .. state,
             snippet = _("Tap to edit this source."),
+            icon_path = sync_plugin:icon_path(source),
             callback = function() self:openSourceEditor(sync_plugin, source) end,
         })
     end
@@ -1317,11 +1383,239 @@ function AlfaFeed:showFeedManager()
             { icon = "chevron.left", callback = function() self:showSettings() end },
         },
         navbar_right = {
-            { text = _("Add source"), callback = function() self:openSourceEditor(sync_plugin, nil) end },
+            { icon = "plus", callback = function() self:openSourceEditor(sync_plugin, nil) end },
             { icon = "close", id = "close", callback = function() self:closeScreen() end },
         },
     })
 end
+
+local FeedFormScreen = FocusManager:extend{
+    title = "",
+    url_text = "",
+    name_text = "",
+    category_text = "",
+    icon_text = nil,
+    enabled = true,
+    fetch_images = true,
+    on_back = nil,
+    on_close = nil,
+    on_save = nil,
+    on_toggle_enabled = nil,
+    on_toggle_fetch_images = nil,
+    on_advanced = nil,
+    covers_fullscreen = true,
+    show_parent = nil,
+    selected = { x = 1, y = 1 },
+}
+
+function FeedFormScreen:init()
+    self.dimen = Geom:new{ x = 0, y = 0, w = Screen:getWidth(), h = Screen:getHeight() }
+    if Device:hasKeys() then
+        self.key_events.Close = { { Device.input.group.Back } }
+    end
+    self:build()
+end
+
+function FeedFormScreen:onSwitchFocus(input)
+    if self._focused_input then
+        self._focused_input:unfocus()
+        self._focused_input:onCloseKeyboard()
+    end
+    UIManager:setDirty(nil, function()
+        return "ui", self.dimen
+    end)
+    self._focused_input = input
+    input:focus()
+    local reader_settings = rawget(_G, "G_reader_settings")
+    if (Device:hasKeyboard() or Device:hasScreenKB()) and reader_settings
+        and reader_settings:nilOrFalse("virtual_keyboard_enabled") then
+        return
+    end
+    input:onShowKeyboard()
+end
+
+function FeedFormScreen:build()
+    local InputText = require("ui/widget/inputtext")
+    local BottomContainer = require("ui/widget/container/bottomcontainer")
+    local TopContainer = require("ui/widget/container/topcontainer")
+    local sw, sh = Screen:getWidth(), Screen:getHeight()
+    local pad = Size.padding.large
+    local top_bar, close_widget, nav_widgets = buildNavBar({
+        width = sw,
+        title = self.title,
+        show_parent = self,
+        left = { { icon = "chevron.left", callback = function() if self.on_back then self.on_back() end end } },
+        right = {
+            { icon = "close", id = "close", callback = function()
+                if self.on_close then
+                    self.on_close()
+                end
+            end },
+        },
+    })
+    self.nav_widgets = nav_widgets
+    self.close_button = close_widget
+    local label_w = 0
+    for _, label_text in ipairs({ _("Feed URL"), _("Category") }) do
+        local probe = TextWidget:new{ text = label_text, face = Font:getFace("smallinfofontbold") }
+        label_w = math.max(label_w, probe:getSize().w)
+    end
+    label_w = label_w + Size.padding.small
+    local field_overhead = 2 * (Size.padding.default + Size.margin.default + Size.border.inputtext)
+    local field_w = sw - label_w - 2 * pad - Size.padding.large - field_overhead
+    local field_h = Size.item.height_default
+    local field_row_h = field_h + field_overhead
+    local function fieldRow(label, input, label_h)
+        return HorizontalGroup:new{
+            align = "center",
+            LeftContainer:new{
+                dimen = Geom:new{ w = label_w, h = label_h },
+                TextWidget:new{ text = label, face = Font:getFace("smallinfofontbold"), max_width = label_w },
+            },
+            HorizontalSpan:new{ width = Size.padding.large },
+            input,
+        }
+    end
+    self.url_input = InputText:new{
+        text = self.url_text or "",
+        hint = "https://",
+        width = field_w,
+        height = field_h * 6,
+        cursor_at_end = false,
+        parent = self,
+        show_parent = self,
+    }
+    self.name_input = InputText:new{
+        text = self.name_text or "",
+        hint = _("Auto from feed title"),
+        width = field_w,
+        height = field_h,
+        focused = false,
+        parent = self,
+        show_parent = self,
+    }
+    self.category_input = InputText:new{
+        text = self.category_text or "",
+        hint = _("Uncategorized"),
+        width = field_w,
+        height = field_h,
+        focused = false,
+        parent = self,
+        show_parent = self,
+    }
+    local fields = VerticalGroup:new{
+        fieldRow(_("Feed URL"), self.url_input, field_h * 6 + field_overhead),
+        VerticalSpan:new{ height = Size.padding.large },
+        fieldRow(_("Name"), self.name_input, field_row_h),
+        VerticalSpan:new{ height = Size.padding.large },
+        fieldRow(_("Category"), self.category_input, field_row_h),
+    }
+    self.layout = { { self.url_input }, { self.name_input }, { self.category_input } }
+    local row_h = Size.item.height_large
+    local inner_w = sw - 2 * pad
+    local function tapRow(label_widget, on_tap)
+        local row_dimen = Geom:new{ w = inner_w, h = row_h }
+        local row = InputContainer:new{
+            dimen = row_dimen,
+            ges_events = { Tap = { GestureRange:new{ ges = "tap", range = row_dimen } } },
+            CenterContainer:new{ dimen = Geom:new{ w = inner_w, h = row_h }, label_widget },
+        }
+        row.onTap = function()
+            if on_tap then
+                on_tap()
+            end
+        end
+        return row
+    end
+    self.enabled_label = TextWidget:new{
+        text = (self.enabled and "✓ " or "") .. _("Enabled"),
+        face = Font:getFace("smallinfofont"),
+    }
+    self.fetch_label = TextWidget:new{
+        text = (self.fetch_images and "✓ " or "") .. _("Fetch images"),
+        face = Font:getFace("smallinfofont"),
+    }
+    local icon_row = HorizontalGroup:new{
+        align = "center",
+        TextWidget:new{ text = _("Icon:"), face = Font:getFace("smallinfofontbold"), max_width = label_w },
+        HorizontalSpan:new{ width = Size.padding.large },
+        TextWidget:new{ text = self.icon_text or _("auto"), face = Font:getFace("smallinfofont") },
+    }
+    local rest = VerticalGroup:new{
+        CenterContainer:new{ dimen = Geom:new{ w = inner_w, h = row_h }, icon_row },
+        tapRow(self.enabled_label, function()
+            if self.on_toggle_enabled then
+                self.on_toggle_enabled()
+            end
+        end),
+        tapRow(self.fetch_label, function()
+            if self.on_toggle_fetch_images then
+                self.on_toggle_fetch_images()
+            end
+        end),
+        tapRow(TextWidget:new{ text = _("Advanced…"), face = Font:getFace("smallinfofont") }, function()
+            if self.on_advanced then
+                self.on_advanced()
+            end
+        end),
+    }
+    local button_row = HorizontalGroup:new{
+        align = "center",
+        Button:new{
+            text = _("Save"),
+            radius = Size.radius.button,
+            callback = function() if self.on_save then self.on_save() end end,
+            show_parent = self,
+        },
+        HorizontalSpan:new{ width = Size.padding.large },
+        Button:new{
+            text = _("Cancel"),
+            radius = Size.radius.button,
+            callback = function() if self.on_back then self.on_back() end end,
+            show_parent = self,
+        },
+    }
+    local sep = LineWidget:new{
+        dimen = Geom:new{ w = sw, h = Size.line.medium },
+        background = Blitbuffer.COLOR_DARK_GRAY,
+    }
+    local body = FrameContainer:new{
+        padding = 0,
+        padding_left = pad,
+        padding_right = pad,
+        bordersize = 0,
+        background = Blitbuffer.COLOR_WHITE,
+        VerticalGroup:new{
+            fields,
+            VerticalSpan:new{ height = Size.padding.large },
+            rest,
+        },
+    }
+    local button_h = button_row:getSize().h
+    local bottom_margin = Size.padding.large * 3
+    self[1] = FrameContainer:new{
+        padding = 0,
+        bordersize = 0,
+        background = Blitbuffer.COLOR_WHITE,
+        width = sw,
+        height = sh,
+        VerticalGroup:new{
+            TopContainer:new{
+                dimen = Geom:new{ x = 0, y = 0, w = sw, h = sh - button_h - bottom_margin },
+                VerticalGroup:new{
+                    top_bar,
+                    sep,
+                    body,
+                },
+            },
+            BottomContainer:new{
+                dimen = Geom:new{ x = 0, y = sh - button_h - bottom_margin, w = sw, h = button_h },
+                button_row,
+            },
+        },
+    }
+end
+
 
 function AlfaFeed:openSourceEditor(sync_plugin, source)
     local ButtonDialog = require("ui/widget/buttondialog")
@@ -1331,179 +1625,306 @@ function AlfaFeed:openSourceEditor(sync_plugin, source)
     local fetch_images = not source or source.fetch_images ~= false
     local edited_name = source and source.name or ""
     local edited_url = source and source.url or ""
+    local name_baseline = edited_name
+    local adv = sync_plugin:source_defaults()
+    if source then
+        for k in pairs(adv) do
+            if source[k] ~= nil then
+                adv[k] = source[k]
+            end
+        end
+    end
+    if not self.category_map then
+        self:loadCategoryMap()
+    end
+    local category = self:categoryForSource(edited_name) or ""
+    local icon_filename = source and source.icon or ""
     local dialog
-    local function showToggles()
-        dialog = ButtonDialog:new{
-            title = T(_("%1\n%2"), edited_name, edited_url),
+    local form
+    local showAdvanced, showAdvancedMore
+    local function closeDialog()
+        if dialog then
+            UIManager:close(dialog)
+        end
+    end
+    local function reopen(fn)
+        closeDialog()
+        UIManager:nextTick(fn)
+    end
+    local function harvest()
+        if form then
+            edited_url = form.url_input:getText() or edited_url
+            edited_name = form.name_input:getText() or edited_name
+            category = form.category_input:getText() or category
+            category = category:match("^%s*(.-)%s*$") or ""
+        end
+    end
+    local function refreshForm()
+        harvest()
+        for _, field in ipairs({ form.url_input, form.name_input, form.category_input }) do
+            if field then
+                field:unfocus()
+                field:onCloseKeyboard()
+            end
+        end
+        form._focused_input = nil
+        form.url_text = edited_url
+        form.name_text = edited_name
+        form.category_text = category
+        form.icon_text = icon_filename ~= "" and icon_filename or nil
+        form.enabled = enabled
+        form.fetch_images = fetch_images
+        form:build()
+        UIManager:setDirty(form, function() return "full", form.dimen end)
+    end
+    local function toggleRow(label, value, set_value, reopen_fn)
+        return { text = (value and "✓ " or "") .. label, callback = function()
+            set_value(not value)
+            reopen(reopen_fn)
+        end }
+    end
+    local function askList(field, title, reopen_fn)
+        local list_dialog
+        list_dialog = InputDialog:new{
+            title = title,
+            input = table.concat(adv[field] or {}, ", "),
             buttons = {
                 {
-                    { text = (enabled and "✓ " or "") .. _("Enabled"), callback = function()
-                        enabled = not enabled
-                        if dialog then UIManager:close(dialog) end
-                        UIManager:nextTick(showToggles)
-                    end },
-                },
-                {
-                    { text = (fetch_images and "✓ " or "") .. _("Fetch images"), callback = function()
-                        fetch_images = not fetch_images
-                        if dialog then UIManager:close(dialog) end
-                        UIManager:nextTick(showToggles)
-                    end },
-                },
-                {
-                    { text = _("Save"), callback = function()
-                        local save_ok, save_err = pcall(function()
-                            if dialog then UIManager:close(dialog) end
-                            local ok, err
-                            if is_new then
-                                ok, err = sync_plugin:add_source(
-                                    edited_name, edited_url, enabled, fetch_images)
-                            else
-                                ok, err = sync_plugin:save_source_edit(
-                                    source_url, edited_name, edited_url, enabled, fetch_images)
+                    { text = _("Cancel"), id = "close", callback = function() UIManager:close(list_dialog) end },
+                    { text = _("Set"), is_enter_default = true, callback = function()
+                        local raw = list_dialog:getInputText() or ""
+                        local out = {}
+                        for part in (raw .. ","):gmatch("(.-),") do
+                            local trimmed = part:match("^%s*(.-)%s*$")
+                            if trimmed and trimmed ~= "" then
+                                table.insert(out, trimmed)
                             end
-                            if not ok then
-                                UIManager:nextTick(function()
-                                    UIManager:show(InfoMessage:new{
-                                        text = T(_("Could not save source: %1"), tostring(err)),
-                                        timeout = 5,
-                                    })
-                                end)
-                                return
-                            end
-                            self:showFeedManager()
-                            UIManager:nextTick(function()
-                                UIManager:show(InfoMessage:new{
-                                    text = _("Saved."),
-                                    timeout = 3,
-                                })
-                            end)
-                        end)
-                        if not save_ok then
-                            logger.err("AlfaFeed editor save threw:", save_err)
-                            UIManager:nextTick(function()
-                                UIManager:show(InfoMessage:new{
-                                    text = T(_("Could not save source: %1"), tostring(save_err)),
-                                    timeout = 5,
-                                })
-                            end)
                         end
+                        adv[field] = out
+                        UIManager:close(list_dialog)
+                        UIManager:nextTick(reopen_fn)
                     end },
-                    { text = _("Cancel"), callback = function()
-                        if dialog then UIManager:close(dialog) end
+                },
+            },
+        }
+        UIManager:show(list_dialog)
+        list_dialog:onShowKeyboard()
+    end
+    local function cycleValue(current, values)
+        for idx_, v in ipairs(values) do
+            if v == current then
+                return values[idx_ % #values + 1]
+            end
+        end
+        return values[1]
+    end
+    showAdvanced = function()
+        dialog = ButtonDialog:new{
+            title = _("Advanced"),
+            buttons = {
+                { toggleRow(_("Show title"), adv.show_title, function(v) adv.show_title = v end, showAdvanced) },
+                { toggleRow(_("Show author"), adv.show_author, function(v) adv.show_author = v end, showAdvanced) },
+                { toggleRow(_("Show date"), adv.show_date, function(v) adv.show_date = v end, showAdvanced) },
+                { toggleRow(_("Show image"), adv.show_image, function(v) adv.show_image = v end, showAdvanced) },
+                {
+                    toggleRow(_("Show description"), adv.show_description, function(v)
+                        adv.show_description = v
+                    end, showAdvanced)
+                },
+                {
+                    toggleRow(_("Report if broken"), adv.report_broken, function(v)
+                        adv.report_broken = v
+                    end, showAdvanced)
+                },
+                {
+                    { text = T(_("Content mode: %1"),
+                        adv.content_mode == "plain" and _("Plain text") or _("Summary")), callback = function()
+                        adv.content_mode = adv.content_mode == "plain" and "summary" or "plain"
+                        reopen(showAdvanced)
                     end },
+                },
+                {
+                    { text = T(_("Date preference: %1"),
+                        adv.date_preference == "updated" and _("Updated first")
+                            or _("Published first")), callback = function()
+                        adv.date_preference = adv.date_preference == "updated" and "published" or "updated"
+                        reopen(showAdvanced)
+                    end },
+                },
+                {
+                    { text = _("More…"), callback = function() reopen(showAdvancedMore) end },
+                    { text = _("Back"), callback = function() closeDialog() end },
                 },
             },
         }
         UIManager:show(dialog)
     end
-    local function askUrl()
-        local url_dialog
-        url_dialog = InputDialog:new{
-            title = _("Feed URL"),
-            input = edited_url,
+    showAdvancedMore = function()
+        dialog = ButtonDialog:new{
+            title = _("Advanced"),
             buttons = {
                 {
-                    { text = _("Cancel"), id = "close", callback = function() UIManager:close(url_dialog) end },
-                    { text = is_new and _("Add") or _("Next"), is_enter_default = true, callback = function()
-                        local cb_ok, cb_err = pcall(function()
-                            edited_url = url_dialog:getInputText() or edited_url
-                            UIManager:close(url_dialog)
-                            if is_new then
-                                local derived = edited_url:match("^https?://([^/%s]+)")
-                                if derived then derived = derived:gsub("^www%.", "") end
-                                local valid_name, valid_url = sync_plugin:validate_source_edit(
-                                    derived or edited_url, edited_url)
-                                if not valid_name then
-                                    UIManager:nextTick(function()
-                                        UIManager:show(InfoMessage:new{
-                                            text = T(_("Could not add source: %1"), tostring(valid_url)),
-                                            timeout = 5,
-                                        })
-                                    end)
-                                    return
-                                end
-                                local ok, err = sync_plugin:add_source(valid_name, valid_url, true, true)
-                                if not ok then
-                                    UIManager:nextTick(function()
-                                        UIManager:show(InfoMessage:new{
-                                            text = T(_("Could not add source: %1"), tostring(err)),
-                                            timeout = 5,
-                                        })
-                                    end)
-                                    return
-                                end
-                                self:showFeedManager()
-                                UIManager:nextTick(function()
-                                    UIManager:show(InfoMessage:new{
-                                        text = T(_("Source added: %1"), tostring(valid_name)),
-                                        timeout = 3,
-                                    })
-                                end)
-                                return
-                            end
-                            local valid_name, valid_url = sync_plugin:validate_source_edit(edited_name, edited_url)
-                            if not valid_name then
-                                UIManager:nextTick(function()
-                                    UIManager:show(InfoMessage:new{
-                                        text = T(_("Invalid source: %1"), tostring(valid_url)),
-                                        timeout = 5,
-                                    })
-                                end)
-                                return
-                            end
-                            edited_name, edited_url = valid_name, valid_url
-                            UIManager:nextTick(showToggles)
-                        end)
-                        if not cb_ok then
-                            logger.err("AlfaFeed editor url step threw:", cb_err)
-                            UIManager:nextTick(function()
-                                UIManager:show(InfoMessage:new{
-                                    text = T(_("AlfaFeed editor: %1"), tostring(cb_err)),
-                                    timeout = 5,
-                                })
-                            end)
-                        end
+                    { text = T(_("Timeout: %1 s"), adv.fetch_timeout), callback = function()
+                        adv.fetch_timeout = cycleValue(adv.fetch_timeout, { 10, 30, 60, 120 })
+                        reopen(showAdvancedMore)
                     end },
+                },
+                {
+                    { text = T(_("Max items: %1"), adv.max_keep), callback = function()
+                        adv.max_keep = cycleValue(adv.max_keep, { 50, 100, 200, 500 })
+                        reopen(showAdvancedMore)
+                    end },
+                },
+                {
+                    { text = T(_("Keyword blacklist: %1"), #adv.keywords_blacklist > 0
+                        and table.concat(adv.keywords_blacklist, ", ") or _("None")), callback = function()
+                        askList("keywords_blacklist", _("Keyword blacklist"), showAdvancedMore)
+                    end },
+                },
+                {
+                    { text = T(_("Keyword whitelist: %1"), #adv.keywords_whitelist > 0
+                        and table.concat(adv.keywords_whitelist, ", ") or _("None")), callback = function()
+                        askList("keywords_whitelist", _("Keyword whitelist"), showAdvancedMore)
+                    end },
+                },
+                {
+                    { text = T(_("Tags: %1"), #adv.tags > 0
+                        and table.concat(adv.tags, ", ") or _("None")), callback = function()
+                        askList("tags", _("Tags"), showAdvancedMore)
+                    end },
+                },
+                {
+                    { text = _("Back"), callback = function() reopen(showAdvanced) end },
                 },
             },
         }
-        UIManager:show(url_dialog)
-        url_dialog:onShowKeyboard()
+        UIManager:show(dialog)
     end
-    if is_new then
-        askUrl()
-        return
-    end
-    local name_dialog
-    name_dialog = InputDialog:new{
-        title = _("Feed name"),
-        input = edited_name,
-        buttons = {
-            {
-                { text = _("Cancel"), id = "close", callback = function() UIManager:close(name_dialog) end },
-                { text = _("Next"), is_enter_default = true, callback = function()
-                    local cb_ok, cb_err = pcall(function()
-                        edited_name = name_dialog:getInputText() or edited_name
-                        UIManager:close(name_dialog)
-                        UIManager:nextTick(askUrl)
-                    end)
-                    if not cb_ok then
-                        logger.err("AlfaFeed editor name step threw:", cb_err)
-                        UIManager:nextTick(function()
-                            UIManager:show(InfoMessage:new{
-                                text = T(_("AlfaFeed editor: %1"), tostring(cb_err)),
-                                timeout = 5,
-                            })
-                        end)
+    local function saveForm()
+        harvest()
+        local name_touched = edited_name ~= name_baseline
+        local function fail(text)
+            UIManager:show(InfoMessage:new{
+                text = text,
+                timeout = 5,
+            })
+        end
+        local placeholder_name = edited_name ~= "" and edited_name or "x"
+        local valid_name, valid_url = sync_plugin:validate_source_edit(placeholder_name, edited_url)
+        if not valid_name then
+            fail(T(_("Could not save source: %1"), tostring(valid_url)))
+            return
+        end
+        if edited_name ~= "" then
+            edited_name = valid_name
+        end
+        local url_changed = valid_url ~= edited_url
+        edited_url = valid_url
+        local probed_icon_url = nil
+        if is_new or url_changed then
+            local probe_ok, probe = pcall(function()
+                return sync_plugin:probe_feed(valid_url)
+            end)
+            if probe_ok and type(probe) == "table" then
+                probed_icon_url = probe.icon_url
+                if not name_touched then
+                    if probe.title and probe.title ~= "" then
+                        edited_name = probe.title
+                    else
+                        local derived = valid_url:match("^https?://([^/%s]+)")
+                        if derived then
+                            edited_name = derived:gsub("^www%.", "")
+                        end
                     end
-                end },
-            },
-        },
+                end
+            elseif not name_touched and edited_name == "" then
+                local derived = valid_url:match("^https?://([^/%s]+)")
+                if derived then
+                    edited_name = derived:gsub("^www%.", "")
+                end
+            end
+            if url_changed and not is_new then
+                icon_filename = ""
+            end
+        end
+        local final_name, final_url = sync_plugin:validate_source_edit(edited_name, edited_url)
+        if not final_name then
+            fail(T(_("Could not save source: %1"), tostring(final_url)))
+            return
+        end
+        edited_name, edited_url = final_name, final_url
+        if probed_icon_url then
+            local downloaded = sync_plugin:download_icon(probed_icon_url, edited_url)
+            if downloaded then
+                icon_filename = downloaded
+            end
+        end
+        local opts = {
+            content_mode = adv.content_mode,
+            date_preference = adv.date_preference,
+            fetch_timeout = adv.fetch_timeout,
+            show_title = adv.show_title,
+            show_author = adv.show_author,
+            show_date = adv.show_date,
+            show_image = adv.show_image,
+            show_description = adv.show_description,
+            max_keep = adv.max_keep,
+            report_broken = adv.report_broken,
+            keywords_blacklist = adv.keywords_blacklist,
+            keywords_whitelist = adv.keywords_whitelist,
+            tags = adv.tags,
+            icon = icon_filename or "",
+        }
+        local ok, err
+        if is_new then
+            ok, err = sync_plugin:add_source(edited_name, edited_url, enabled, fetch_images, opts)
+        else
+            ok, err = sync_plugin:save_source_edit(
+                source_url, edited_name, edited_url, enabled, fetch_images, opts)
+        end
+        if not ok then
+            fail(T(_("Could not save source: %1"), tostring(err)))
+            return
+        end
+        self:saveCategoryForSource(source and source.name, edited_name, category)
+        self._display_sync_plugin = nil
+        self:showFeedManager()
+        UIManager:nextTick(function()
+            UIManager:show(InfoMessage:new{
+                text = _("Saved."),
+                timeout = 3,
+            })
+        end)
+    end
+    form = FeedFormScreen:new{
+        title = is_new and _("Add feed") or _("Edit feed"),
+        url_text = edited_url,
+        name_text = edited_name,
+        category_text = category,
+        icon_text = icon_filename ~= "" and icon_filename or nil,
+        enabled = enabled,
+        fetch_images = fetch_images,
+        show_parent = self,
+        on_back = function() self:showFeedManager() end,
+        on_close = function() self:closeScreen() end,
+        on_save = function() saveForm() end,
+        on_toggle_enabled = function()
+            harvest()
+            enabled = not enabled
+            refreshForm()
+        end,
+        on_toggle_fetch_images = function()
+            harvest()
+            fetch_images = not fetch_images
+            refreshForm()
+        end,
+        on_advanced = function() showAdvanced() end,
     }
-    UIManager:show(name_dialog)
-    name_dialog:onShowKeyboard()
+    self:closeScreen()
+    self.screen_widget = form
+    UIManager:show(form)
 end
+
 
 function AlfaFeed:showSources(keep_stack)
     if not keep_stack then self.nav_stack = {{kind="sources"}} end

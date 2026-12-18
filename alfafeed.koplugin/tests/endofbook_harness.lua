@@ -93,6 +93,10 @@ local function widget_module()
     function M:handleEvent() end
     function M:onShowKeyboard() end
     function M:getInputText() return self.input or "" end
+    function M:unfocus() end
+    function M:onCloseKeyboard() end
+    function M:getText() return self.text or self.input or "" end
+    function M:setText(t) self.text = t end
     function M:warn() end
     function M:err() end
     function M:info() end
@@ -188,10 +192,14 @@ local generic_names = {
     "ui/widget/container/framecontainer",
     "ui/widget/container/inputcontainer",
     "ui/widget/inputdialog",
+    "ui/widget/inputtext",
+    "ui/widget/focusmanager",
     "ui/widget/container/leftcontainer",
     "ui/widget/linewidget",
     "luasettings",
     "ui/widget/container/rightcontainer",
+    "ui/widget/container/bottomcontainer",
+    "ui/widget/container/topcontainer",
     "ui/widget/container/scrollablecontainer",
     "ui/widget/textboxwidget",
     "ui/widget/textwidget",
@@ -270,7 +278,10 @@ package.preload["ui/geometry"] = function()
 end
 package.preload["ui/size"] = function()
     return {
-        padding = { large = 12, small = 6 },
+        padding = { large = 12, small = 6, default = 8 },
+        margin = { default = 5 },
+        border = { inputtext = 1 },
+        radius = { button = 7, window = 7, default = 2 },
         item = { height_large = 44, height_default = 30 },
         line = { medium = 2, thin = 1 },
         span = { vertical_large = 10 },
@@ -556,7 +567,7 @@ check("nav73 home navbar declares home set with logo left and sync/search/view/s
     local scr = inst.screen_widget
     expect(scr.nav_widgets ~= nil, "home navbar widgets not recorded")
     expect(scr.nav_widgets.left[1] ~= nil and scr.nav_widgets.left[1].onTap ~= nil, "home left is not the logo tap widget")
-    expect(scr.nav_widgets.right[1].text == "Sync", "home right[1] not Sync text button")
+    expect(scr.nav_widgets.right[1].icon == "cre.render.reload", "home right[1] not sync icon")
     expect(scr.nav_widgets.right[2].icon == "appbar.search", "home right[2] not search")
     expect(scr.nav_widgets.right[3].icon == "appbar.menu", "home right[3] not view mode")
     expect(scr.nav_widgets.right[4].icon == "appbar.settings", "home right[4] not settings")
@@ -603,12 +614,12 @@ check("nav73 feeds navbar is back/title/Add/close and Add opens the editor", fun
     local scr = inst.screen_widget
     expect(scr.nav_widgets ~= nil, "feeds navbar widgets not recorded")
     expect(scr.nav_widgets.left[1].icon == "chevron.left", "feeds left[1] not back chevron")
-    expect(scr.nav_widgets.right[1].text == "Add source", "feeds right[1] not Add source button")
+    expect(scr.nav_widgets.right[1].icon == "plus", "feeds right[1] not plus add button")
     expect(scr.nav_widgets.right[2].icon == "close", "feeds right[2] not close")
     scr.nav_widgets.right[1].callback()
     UIManager:flush()
     local top = UIManager:getTopmostVisibleWidget()
-    expect(top ~= nil and top.title == "Feed URL", "add source editor not on top after Add tap")
+    expect(top ~= nil and top.title == "Add feed", "add source form not on top after Add tap")
     return true
 end)
 
@@ -631,6 +642,131 @@ check("nav73 feeds back returns to settings screen", function()
     UIManager:flush()
     expect(not contains_widget(scr), "feeds list still on stack after back")
     expect(inst.settings_widget ~= nil and contains_widget(inst.settings_widget), "settings not shown after feeds back")
+    return true
+end)
+
+check("feed5 new source probes title into name and advanced toggles persist on save", function()
+    UIManager:reset()
+    write_test_opml()
+    local inst = new_instance(bfile)
+    inst.path = script_dir .. "/.."
+    local sync = inst:loadSyncPlugin()
+    sync.probe_feed = function() return { title = "Probed Feed", icon_url = "https://x/logo.png" } end
+    sync.download_icon = function() return "iconfile.png" end
+    inst:openSourceEditor(sync, nil)
+    local form = inst.screen_widget
+    expect(form ~= nil and form.title == "Add feed", "add form not shown")
+    form.url_input.text = "https://x/probed"
+    form.on_advanced()
+    UIManager:flush()
+    local top = UIManager:getTopmostVisibleWidget()
+    local show_author = find_button(top, "✓ Show author")
+    expect(show_author ~= nil, "show author toggle missing or not on")
+    show_author.callback()
+    UIManager:flush()
+    top = UIManager:getTopmostVisibleWidget()
+    expect(find_button(top, "Show author") ~= nil, "show author toggle not off after tap")
+    find_button(top, "Back").callback()
+    UIManager:flush()
+    expect(UIManager:getTopmostVisibleWidget() == form, "form not back on top after advanced")
+    form.on_save()
+    UIManager:flush()
+    local stored = sync.source_overrides["https://x/probed"]
+    expect(stored ~= nil, "probed source not stored")
+    expect(stored.name == "Probed Feed", "stored name not probed title")
+    expect(stored.show_author == false, "advanced toggle not persisted")
+    expect(stored.icon == "iconfile.png", "downloaded icon not recorded")
+    return true
+end)
+
+check("feed5 edit flow saves category into the category map", function()
+    UIManager:reset()
+    write_test_opml()
+    local inst = new_instance(bfile)
+    inst.path = script_dir .. "/.."
+    local sync = inst:loadSyncPlugin()
+    local source = sync.sources[1]
+    expect(source ~= nil and source.name == "HN", "HN source missing")
+    inst:openSourceEditor(sync, source)
+    local top = UIManager:getTopmostVisibleWidget()
+    expect(top ~= nil and top.title == "Edit feed", "edit form not on top")
+    local form = inst.screen_widget
+    form.category_input.text = "Tech"
+    form.on_save()
+    UIManager:flush()
+    expect(inst.category_map.by_source["HN"] == "Tech", "category not saved into map, got " .. tostring(inst.category_map.by_source["HN"]))
+    local LuaSettings = require("luasettings")
+    local stored = LuaSettings._store[tmpbase .. "/settings/alfafeed_categories.lua"]
+    expect(stored ~= nil and stored.by_source ~= nil and stored.by_source["HN"] == "Tech", "category not persisted via LuaSettings")
+    return true
+end)
+
+check("feed5 feeds list meta marks broken sources", function()
+    UIManager:reset()
+    write_test_opml()
+    local inst = new_instance(bfile)
+    inst.path = script_dir .. "/.."
+    local sync = inst:loadSyncPlugin()
+    local url = sync.sources[1].opml_url or sync.sources[1].url
+    local rec = sync.source_overrides[url] or {}
+    rec.empty_streak = 3
+    rec.report_broken = true
+    sync.source_overrides[url] = rec
+    sync:save_source_overrides()
+    inst:showFeedManager()
+    local hn_meta = nil
+    for _, item in ipairs(inst.screen_widget.items or {}) do
+        if item.title == "HN" then hn_meta = item.meta end
+    end
+    expect(hn_meta ~= nil and hn_meta:find("broken", 1, true) ~= nil, "HN meta missing broken flag: " .. tostring(hn_meta))
+    return true
+end)
+
+check("feed5 display flags hide title in rows", function()
+    UIManager:reset()
+    os.execute("mkdir -p " .. tmpbase .. "/alfafeed")
+    local fh = io.open(tmpbase .. "/alfafeed/feeds.opml", "w")
+    fh:write('<opml><body><outline text="src" xmlUrl="https://x/feed"/></body></opml>')
+    fh:close()
+    local inst = new_instance(bfile)
+    inst.path = script_dir .. "/.."
+    local sync = inst:loadSyncPlugin()
+    local url = sync.sources[1].opml_url or sync.sources[1].url
+    local rec = sync.source_overrides[url] or {}
+    rec.name = "src"
+    rec.show_title = false
+    rec.show_description = false
+    rec.show_image = false
+    sync.source_overrides[url] = rec
+    sync:save_source_overrides()
+    inst._display_sync_plugin = nil
+    local fl = inst:sourceDisplayFlags("src")
+    expect(fl.show_title == false, "helper flags show_title=" .. tostring(fl.show_title) .. " name=" .. tostring(fl.name))
+    local items = inst:collectArticles(tmpbase .. "/src/", "src")
+    expect(#items == 3, "collect count " .. #items)
+    for _, it in ipairs(items) do
+        expect(it.hide_title == true, "hide_title flag missing for " .. tostring(it.path))
+        expect(it.hide_snippet == true, "hide_snippet flag missing for " .. tostring(it.path))
+        expect(it.hide_image == true, "hide_image flag missing for " .. tostring(it.path))
+    end
+    inst:makeScreen("T", items)
+    local texts = {}
+    local seen = {}
+    local function walk(w)
+        if type(w) ~= "table" or seen[w] then return end
+        seen[w] = true
+        if type(w.text) == "string" then table.insert(texts, w.text) end
+        for _, child in pairs(w) do
+            if type(child) == "table" then walk(child) end
+        end
+    end
+    walk(inst.screen_widget)
+    for _, t in ipairs(texts) do
+        expect(t ~= "a" and t ~= "b" and t ~= "c", "hidden title still rendered: " .. t)
+    end
+    sync.source_overrides[url] = nil
+    sync:save_source_overrides()
+    write_test_opml()
     return true
 end)
 
@@ -961,27 +1097,13 @@ check("feed editor flow persists Fetch Images off", function()
     expect(hn_item ~= nil, "HN item missing in feeds list")
     hn_item.callback()
     local top = UIManager:getTopmostVisibleWidget()
-    expect(top ~= nil and top.title == "Feed name", "name dialog not on top after tap")
-    local next_btn = find_button(top, "Next")
-    expect(next_btn ~= nil, "name dialog Next button missing")
-    next_btn.callback()
+    expect(top ~= nil and top.title == "Edit feed", "edit form not on top after tap")
+    local form = inst.screen_widget
+    expect(form.fetch_images == true, "fetch images initially on")
+    form.on_toggle_fetch_images()
     UIManager:flush()
-    top = UIManager:getTopmostVisibleWidget()
-    expect(top ~= nil and top.title == "Feed URL", "URL dialog not on top")
-    next_btn = find_button(top, "Next")
-    expect(next_btn ~= nil, "URL dialog Next button missing")
-    next_btn.callback()
-    UIManager:flush()
-    top = UIManager:getTopmostVisibleWidget()
-    local toggle = find_button(top, "✓ Fetch images")
-    expect(toggle ~= nil, "Fetch images toggle missing or label not checked")
-    toggle.callback()
-    UIManager:flush()
-    top = UIManager:getTopmostVisibleWidget()
-    expect(find_button(top, "Fetch images") ~= nil, "Fetch images toggle did not reopen unchecked")
-    local save_btn = find_button(top, "Save")
-    expect(save_btn ~= nil, "Save button missing")
-    save_btn.callback()
+    expect(form.fetch_label.text == "Fetch images", "fetch images toggle did not turn off")
+    form.on_save()
     UIManager:flush()
     local refreshed_hn
     for _, item in ipairs(inst.screen_widget.items or {}) do
@@ -1010,12 +1132,13 @@ check("add source action in feeds list creates a persisted source", function()
     end
     expect(entry ~= nil, "manage feeds settings entry missing")
     entry.callback()
-    expect(inst.screen_widget.items[1].title == "Add source", "first feeds list item is not the Add source action")
-    inst.screen_widget.items[1].callback()
-    local top = UIManager:getTopmostVisibleWidget()
-    expect(top ~= nil and top.title == "Feed URL", "URL dialog not on top after Add source tap")
-    top.input = "https://www.baeldung.com/feed"
-    find_button(top, "Add").callback()
+    expect(inst.screen_widget.items[1].title == "HN", "first feeds list item is not the first source")
+    inst.screen_widget.nav_widgets.right[1].callback()
+    UIManager:flush()
+    local form = inst.screen_widget
+    expect(form ~= nil and form.title == "Add feed", "add form not on top after Add source tap")
+    form.url_input.text = "https://www.baeldung.com/feed"
+    form.on_save()
     UIManager:flush()
     local host_item
     for _, item in ipairs(inst.screen_widget.items or {}) do
