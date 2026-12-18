@@ -61,3 +61,11 @@ Notes:
   folder, and removes source folders left empty, persisting the
   empty cache so the next sync re-fetches everything. Feed
   configuration (`sources.lua`, `feeds.opml`) is untouched.
+- List building is lazy (#43): collectors scan filenames and mtimes
+  only; snippets and covers are extracted when a row is rendered
+  (blog view also extracts covers) and memoized on the item, and
+  search extracts snippets on demand. The end-of-article dialog
+  resolves previous/next with a single paths-only scan instead of
+  two full collections. Desktop baseline (120 synthetic EPUBs,
+  warm cache): full extraction for every article took ~0.03-0.05 s of
+  archive work; the lazy scan plus first page took ~0.002 s.

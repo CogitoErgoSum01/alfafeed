@@ -205,6 +205,18 @@ local function findSidecarImage(path)
     return nil
 end
 
+local function ensureItemSnippet(item)
+    if item.snippet == nil then item.snippet = readSnippetFromFile(item.path, 220) end
+    return item.snippet
+end
+
+local function ensureItemCover(item)
+    if item.image_path == nil then
+        item.image_path = findSidecarImage(item.path) or epubCoverImage(item.path) or false
+    end
+    return item.image_path
+end
+
 local function makeImage(path, w, h)
     if not path then return nil end
     local ok, widget = pcall(function()
@@ -454,6 +466,10 @@ function NewsScreen:build()
     local rows = {}
     for idx_ = first, last do
         local item = all_items[idx_]
+        if item.kind == "article" and item.path then
+            ensureItemSnippet(item)
+            if self.view_mode == "blog" then ensureItemCover(item) end
+        end
         table.insert(rows, Row:new{
             width = sw,
             height = row_h,
@@ -728,16 +744,13 @@ function AlfaFeed:collectArticles(source_path, source_name)
                     local cat = self:categoryForSource(source)
                     local meta = source .. " · " .. ageText(mtime)
                     if cat and cat ~= "" then meta = meta .. " · " .. cat end
-                    local snippet = readSnippetFromFile(full, 220)
                     table.insert(items, {
                         kind = "article",
                         title = title,
                         meta = meta,
-                        snippet = snippet,
                         path = full,
                         source = source,
                         mtime = mtime,
-                        image_path = findSidecarImage(full) or epubCoverImage(full),
                         callback = function() self:openArticle(full) end,
                         hold_callback = function() self:showArticleActions(full, title) return true end,
                     })
@@ -771,16 +784,13 @@ function AlfaFeed:collectAllArticles()
                         local cat = self:categoryForSource(source)
                         local meta = source .. " · " .. ageText(mtime)
                         if cat and cat ~= "" then meta = meta .. " · " .. cat end
-                        local snippet = readSnippetFromFile(full, 220)
                         table.insert(all, {
                             kind = "article",
                             title = title,
                             meta = meta,
-                            snippet = snippet,
                             path = full,
                             source = source,
                             mtime = mtime,
-                            image_path = findSidecarImage(full) or epubCoverImage(full),
                             callback = function() self:openArticle(full) end,
                             hold_callback = function() self:showArticleActions(full, title) return true end,
                         })
@@ -1506,7 +1516,7 @@ function AlfaFeed:showSearchResults(query, keep_stack)
     local all = self:collectAllArticles()
     local items = {}
     for idx_, it in ipairs(all) do
-        if contains(it.title, query) or contains(it.source, query) or contains(it.snippet, query) then
+        if contains(it.title, query) or contains(it.source, query) or contains(ensureItemSnippet(it), query) then
             table.insert(items, it)
         end
     end
@@ -1582,32 +1592,43 @@ function AlfaFeed:isNewsEpub(path)
     return path:sub(1, #dir) == dir
 end
 
-function AlfaFeed:nextArticlePath(current)
+function AlfaFeed:neighborArticlePaths(current)
     local dir = dirname(current) .. "/"
     local source = basename(dir:gsub("/+$", ""))
-    local items = self:collectArticles(dir, source)
-    for idx_, it in ipairs(items) do
-        if it.path == current then
-            local nxt = items[idx_ + 1] or items[1]
-            if nxt and nxt.path ~= current then return nxt.path end
-            return nil
+    if lfs.attributes(dir, "mode") ~= "directory" then return nil, nil end
+    local entries = {}
+    for entry in lfs.dir(dir) do
+        if entry ~= "." and entry ~= ".." and isNewsFile(entry) then
+            local full = dir .. entry
+            if lfs.attributes(full, "mode") == "file" and self:itemMatchesFilter(source) then
+                table.insert(entries, { path = full, title = stripExt(entry), mtime = fileMtime(full) })
+            end
         end
     end
-    return nil
+    table.sort(entries, function(a, b)
+        if (a.mtime or 0) ~= (b.mtime or 0) then return (a.mtime or 0) > (b.mtime or 0) end
+        return lower(a.title) < lower(b.title)
+    end)
+    for idx_, it in ipairs(entries) do
+        if it.path == current then
+            local nxt = entries[idx_ + 1] or entries[1]
+            local prv = entries[idx_ - 1] or entries[#entries]
+            if nxt and nxt.path == current then nxt = nil end
+            if prv and prv.path == current then prv = nil end
+            return prv and prv.path or nil, nxt and nxt.path or nil
+        end
+    end
+    return nil, nil
+end
+
+function AlfaFeed:nextArticlePath(current)
+    local _, nxt = self:neighborArticlePaths(current)
+    return nxt
 end
 
 function AlfaFeed:prevArticlePath(current)
-    local dir = dirname(current) .. "/"
-    local source = basename(dir:gsub("/+$", ""))
-    local items = self:collectArticles(dir, source)
-    for idx_, it in ipairs(items) do
-        if it.path == current then
-            local prv = items[idx_ - 1] or items[#items]
-            if prv and prv.path ~= current then return prv.path end
-            return nil
-        end
-    end
-    return nil
+    local prv = self:neighborArticlePaths(current)
+    return prv
 end
 
 function AlfaFeed:backToNewsList()
@@ -1682,8 +1703,7 @@ function AlfaFeed:onEndOfBook()
     local document = self.ui and self.ui.document
     if not document or not self:isNewsEpub(document.file) then return end
     local current = document.file
-    local next_path = self:nextArticlePath(current)
-    local prev_path = self:prevArticlePath(current)
+    local prev_path, next_path = self:neighborArticlePaths(current)
     self:closeEndDocumentWidgets()
     self:showEndOfArticleDialog(current, prev_path, next_path)
     UIManager:nextTick(function()

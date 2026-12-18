@@ -31,6 +31,17 @@ solofh:write("x")
 solofh:close()
 file_mtime[solofile] = 500
 
+os.execute("mkdir -p " .. tmpbase .. "/lazyroot/srclazy")
+local lazyfile = tmpbase .. "/lazyroot/srclazy/note.html"
+local lazyfh = io.open(lazyfile, "w")
+lazyfh:write("<html><body>para secretword here</body></html>")
+lazyfh:close()
+file_mtime[lazyfile] = 7000
+dir_children[tmpbase .. "/lazyroot"] = { "srclazy" }
+dir_children[tmpbase .. "/lazyroot/srclazy"] = { "note.html" }
+dirset[tmpbase .. "/lazyroot"] = true
+dirset[tmpbase .. "/lazyroot/srclazy"] = true
+
 local function strip_slash(p)
     return (tostring(p):gsub("/+$", ""))
 end
@@ -435,6 +446,42 @@ check("AC2b Previous article opens previous and wraps", function()
     expect(ReaderUIStub.opened == afile, "showReader opened " .. tostring(ReaderUIStub.opened))
     local wrapped = inst:prevArticlePath(afile)
     expect(wrapped == cfile, "prev wrap gave " .. tostring(wrapped))
+    return true
+end)
+
+check("perf43 lazy collect: no snippet or cover extraction at scan time", function()
+    local inst = new_instance(bfile)
+    local items = inst:collectArticles(tmpbase .. "/src/", "src")
+    expect(#items == 3, "collect count " .. #items)
+    for _, it in ipairs(items) do
+        expect(it.snippet == nil, "snippet extracted at scan for " .. tostring(it.path))
+        expect(it.image_path == nil, "cover extracted at scan for " .. tostring(it.path))
+    end
+    return true
+end)
+
+check("perf43 neighbors single call: both directions, wrap, solo", function()
+    local inst = new_instance(bfile)
+    local prv, nxt = inst:neighborArticlePaths(bfile)
+    expect(prv == afile, "prev of b " .. tostring(prv))
+    expect(nxt == cfile, "next of b " .. tostring(nxt))
+    local prv_w, nxt_w = inst:neighborArticlePaths(afile)
+    expect(prv_w == cfile, "prev wrap from a " .. tostring(prv_w))
+    expect(nxt_w == bfile, "next of a " .. tostring(nxt_w))
+    local prv_s, nxt_s = inst:neighborArticlePaths(solofile)
+    expect(prv_s == nil and nxt_s == nil, "solo neighbors must be nil")
+    return true
+end)
+
+check("perf43 search extracts snippet on demand only", function()
+    local inst = new_instance(bfile)
+    inst.news_dir = tmpbase .. "/lazyroot/"
+    local captured = nil
+    inst.makeScreen = function(_, _, items) captured = items end
+    inst:showSearchResults("secretword", true)
+    expect(captured ~= nil and #captured == 1, "search found " .. tostring(captured and #captured))
+    expect(type(captured[1].snippet) == "string", "snippet not filled on demand")
+    expect(captured[1].snippet:find("secretword", 1, true) ~= nil, "snippet missing matched text: " .. tostring(captured[1].snippet))
     return true
 end)
 
