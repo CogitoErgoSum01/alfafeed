@@ -548,6 +548,92 @@ check("exit101 closeScreen with FileManager beneath does not force a new one", f
     return true
 end)
 
+check("nav73 home navbar declares home set with logo left and sync/search/view/settings/close right", function()
+    UIManager:reset()
+    local inst = new_instance(bfile)
+    inst.path = script_dir .. "/.."
+    inst:showSources()
+    local scr = inst.screen_widget
+    expect(scr.nav_widgets ~= nil, "home navbar widgets not recorded")
+    expect(scr.nav_widgets.left[1] ~= nil and scr.nav_widgets.left[1].onTap ~= nil, "home left is not the logo tap widget")
+    expect(scr.nav_widgets.right[1].text == "Sync", "home right[1] not Sync text button")
+    expect(scr.nav_widgets.right[2].icon == "appbar.search", "home right[2] not search")
+    expect(scr.nav_widgets.right[3].icon == "appbar.menu", "home right[3] not view mode")
+    expect(scr.nav_widgets.right[4].icon == "appbar.settings", "home right[4] not settings")
+    expect(scr.nav_widgets.right[5].icon == "close", "home right[5] not close")
+    expect(scr.close_button == scr.nav_widgets.right[5], "home close widget not captured")
+    scr.nav_widgets.right[5].callback()
+    UIManager:flush()
+    expect(not UIManager.exited, "app exited on home close")
+    expect(not contains_widget(scr), "home screen still on stack after close")
+    return true
+end)
+
+check("nav73 settings navbar is back/title/close and back recreates home list", function()
+    UIManager:reset()
+    local inst = new_instance(bfile)
+    inst:showSources()
+    inst.screen_widget.on_settings()
+    local sw = inst.settings_widget
+    expect(sw.nav_widgets ~= nil, "settings navbar widgets not recorded")
+    expect(sw.nav_widgets.left[1].icon == "chevron.left", "settings left[1] not back chevron")
+    expect(sw.nav_widgets.right[1].icon == "close", "settings right[1] not close")
+    expect(sw.close_button == sw.nav_widgets.right[1], "settings close_button not the navbar close widget")
+    sw.nav_widgets.left[1].callback()
+    UIManager:flush()
+    expect(not contains_widget(sw), "settings still on stack after back")
+    expect(inst.screen_widget ~= nil and contains_widget(inst.screen_widget), "home list not recreated after settings back")
+    expect(#inst.nav_stack == 1, "nav depth changed after settings back, depth=" .. #inst.nav_stack)
+    return true
+end)
+
+check("nav73 feeds navbar is back/title/Add/close and Add opens the editor", function()
+    UIManager:reset()
+    write_test_opml()
+    local inst = new_instance(bfile)
+    inst.path = script_dir .. "/.."
+    inst:showSources()
+    inst.screen_widget.on_settings()
+    local entry
+    for _, item in ipairs(inst.settings_widget.items) do
+        if item.title == "View & manage feeds" then entry = item end
+    end
+    expect(entry ~= nil, "manage feeds settings entry missing")
+    entry.callback()
+    local scr = inst.screen_widget
+    expect(scr.nav_widgets ~= nil, "feeds navbar widgets not recorded")
+    expect(scr.nav_widgets.left[1].icon == "chevron.left", "feeds left[1] not back chevron")
+    expect(scr.nav_widgets.right[1].text == "Add source", "feeds right[1] not Add source button")
+    expect(scr.nav_widgets.right[2].icon == "close", "feeds right[2] not close")
+    scr.nav_widgets.right[1].callback()
+    UIManager:flush()
+    local top = UIManager:getTopmostVisibleWidget()
+    expect(top ~= nil and top.title == "Feed URL", "add source editor not on top after Add tap")
+    return true
+end)
+
+check("nav73 feeds back returns to settings screen", function()
+    UIManager:reset()
+    write_test_opml()
+    local inst = new_instance(bfile)
+    inst.path = script_dir .. "/.."
+    inst:showSources()
+    inst.screen_widget.on_settings()
+    local entry
+    for _, item in ipairs(inst.settings_widget.items) do
+        if item.title == "View & manage feeds" then entry = item end
+    end
+    expect(entry ~= nil, "manage feeds settings entry missing")
+    entry.callback()
+    local scr = inst.screen_widget
+    expect(scr.nav_widgets ~= nil, "feeds navbar widgets not recorded")
+    scr.nav_widgets.left[1].callback()
+    UIManager:flush()
+    expect(not contains_widget(scr), "feeds list still on stack after back")
+    expect(inst.settings_widget ~= nil and contains_widget(inst.settings_widget), "settings not shown after feeds back")
+    return true
+end)
+
 check("rename menu entry and fullname are AlfaFeed, entry opens list", function()
     UIManager:reset()
     ReaderUIStub.opened = nil

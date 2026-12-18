@@ -1,5 +1,13 @@
 # Settings screen
 
+Every AlfaFeed screen's top bar comes from one shared builder
+(`buildNavBar` in `main.lua`): each screen declares its action set -
+home: logo or home glyph, title with item count, Sync, search, view
+mode, settings and close; settings: back, title (no count) and close;
+feeds list: back, title, Add source and close. Back returns to the
+parent screen (feeds list to settings, settings to the home list)
+without disturbing the navigation stack.
+
 The gear glyph (`appbar.settings`) in the top bar's right-side cluster
 opens a dedicated settings widget in place of the current AlfaFeed
 screen: the list screen closes underneath and is recreated on return.
