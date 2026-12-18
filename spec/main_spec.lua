@@ -427,6 +427,163 @@ describe("alfafeed", function()
         reset_root()
     end)
 
+    it("new source options default to the field contract and survive restart", function()
+        reset_root()
+        local plugin = AlfaFeedSync:new({})
+        assert.is_true(plugin:add_source("Blog", "https://x/blog", true, true))
+        local stored = plugin.source_overrides["https://x/blog"]
+        assert.are.equal("url", stored.source_type)
+        assert.are.equal("summary", stored.content_mode)
+        assert.are.equal("published", stored.date_preference)
+        assert.are.equal(30, stored.fetch_timeout)
+        assert.is_true(stored.show_title)
+        assert.is_true(stored.show_author)
+        assert.is_true(stored.show_date)
+        assert.is_true(stored.show_image)
+        assert.is_true(stored.show_description)
+        assert.are.equal(100, stored.max_keep)
+        assert.is_true(stored.report_broken)
+        assert.are.equal(0, stored.empty_streak)
+        assert.are.same({}, stored.keywords_blacklist)
+        assert.are.same({}, stored.keywords_whitelist)
+        assert.are.same({}, stored.tags)
+        local restarted = AlfaFeedSync:new({})
+        assert.are.equal(1, #restarted.sources)
+        assert.are.equal("summary", restarted.sources[1].content_mode)
+        assert.are.equal(30, restarted.sources[1].fetch_timeout)
+        assert.are.equal(100, restarted.sources[1].max_keep)
+        reset_root()
+    end)
+
+    it("legacy overrides without new fields load with defaults", function()
+        reset_root()
+        local plugin = AlfaFeedSync:new({})
+        plugin.source_overrides["https://x/old"] = { name = "Old", url = "https://x/old", enabled = true, fetch_images = true }
+        plugin:save_source_overrides()
+        local restarted = AlfaFeedSync:new({})
+        assert.are.equal(1, #restarted.sources)
+        assert.are.equal("Old", restarted.sources[1].name)
+        assert.are.equal("summary", restarted.sources[1].content_mode)
+        assert.are.equal(100, restarted.sources[1].max_keep)
+        reset_root()
+    end)
+
+    it("save_source_edit persists advanced options", function()
+        reset_root()
+        local plugin = AlfaFeedSync:new({})
+        plugin:addSource({ name = "HN", url = "https://x/feed", fetch = function() return {} end })
+        local ok = plugin:save_source_edit("https://x/feed", "HN", "https://x/feed", true, true, {
+            content_mode = "plain",
+            date_preference = "updated",
+            fetch_timeout = 60,
+            show_author = false,
+            max_keep = 50,
+            keywords_blacklist = { "spam" },
+            tags = { "tech" },
+        })
+        assert.is_true(ok)
+        local stored = plugin.source_overrides["https://x/feed"]
+        assert.are.equal("plain", stored.content_mode)
+        assert.are.equal("updated", stored.date_preference)
+        assert.are.equal(60, stored.fetch_timeout)
+        assert.is_false(stored.show_author)
+        assert.is_true(stored.show_title)
+        assert.are.equal(50, stored.max_keep)
+        assert.are.same({ "spam" }, stored.keywords_blacklist)
+        assert.are.same({ "tech" }, stored.tags)
+        local restarted = AlfaFeedSync:new({})
+        assert.are.equal("plain", restarted.sources[1].content_mode)
+        assert.are.equal(50, restarted.sources[1].max_keep)
+        reset_root()
+    end)
+
+    it("keyword lists filter articles and date preference picks the first date", function()
+        local plugin = AlfaFeedSync:new({})
+        local article = { title = "Hello Spam World", summary = "body", content_html = "<p>body</p>" }
+        assert.is_false(plugin:article_matches_keywords(article, { keywords_blacklist = { "spam" } }))
+        assert.is_true(plugin:article_matches_keywords(article, { keywords_blacklist = { "other" } }))
+        assert.is_false(plugin:article_matches_keywords(article, { keywords_whitelist = { "absent" } }))
+        assert.is_true(plugin:article_matches_keywords(article, { keywords_whitelist = { "hello" } }))
+        assert.is_true(plugin:article_matches_keywords(article, {}))
+        local xml = "<rss><channel><item><title>T</title><pubDate>Mon, 01 Jan 2024 00:00:00 GMT</pubDate><updated>2025-02-02T00:00:00Z</updated></item></channel></rss>"
+        assert.are.equal("Mon, 01 Jan 2024 00:00:00 GMT", plugin:parse_feed(xml, "S")[1].published_at)
+        assert.are.equal("2025-02-02T00:00:00Z", plugin:parse_feed(xml, "S", "updated")[1].published_at)
+    end)
+
+    it("probe_feed parses channel title and image icon with favicon fallback", function()
+        local plugin = AlfaFeedSync:new({})
+        local saved = fake_body
+        fake_body = "<rss><channel><title>Probed Feed</title><image><url>https://x/logo.png</url></image><item><title>A</title></item></channel></rss>"
+        local probe = plugin:probe_feed("https://x/blog")
+        assert.are.equal("Probed Feed", probe.title)
+        assert.are.equal("https://x/logo.png", probe.icon_url)
+        fake_body = "<rss><channel><title>No Icon</title><item><title>A</title></item></channel></rss>"
+        local probe2 = plugin:parse_probe(fake_body, "https://x/blog")
+        assert.are.equal("No Icon", probe2.title)
+        assert.are.equal("https://x/favicon.ico", probe2.icon_url)
+        fake_body = saved
+    end)
+
+    it("three consecutive empty fetches mark a source broken until a fetch returns articles", function()
+        reset_root()
+        local plugin = AlfaFeedSync:new({})
+        plugin.fetch_source_images = function()
+            return { fetched = 0, failed = 0, skipped = 0 }
+        end
+        local queue = { {}, {}, {} }
+        plugin:addSource({
+            name = "Flaky",
+            url = "https://x/flaky",
+            enabled = true,
+            report_broken = true,
+            empty_streak = 0,
+            fetch = function()
+                return table.remove(queue, 1) or {}
+            end,
+        })
+        plugin:sync()
+        plugin:sync()
+        assert.is_false(plugin:source_is_broken(plugin.sources[1]))
+        plugin:sync()
+        assert.are.equal(3, plugin.sources[1].empty_streak)
+        assert.is_true(plugin:source_is_broken(plugin.sources[1]))
+        queue = { { { title = "Back", url = "https://x/flaky/1" } } }
+        plugin:sync()
+        assert.are.equal(0, plugin.sources[1].empty_streak)
+        assert.is_false(plugin:source_is_broken(plugin.sources[1]))
+        reset_root()
+    end)
+
+    it("report_broken off never marks a source broken", function()
+        local plugin = AlfaFeedSync:new({})
+        assert.is_false(plugin:source_is_broken({ report_broken = false, empty_streak = 9 }))
+        assert.is_false(plugin:source_is_broken({ report_broken = true, empty_streak = 2 }))
+        assert.is_true(plugin:source_is_broken({ report_broken = true, empty_streak = 3 }))
+    end)
+
+    it("trim_cache keeps only the newest max_keep articles per source", function()
+        reset_root()
+        local plugin = AlfaFeedSync:new({})
+        plugin:addSource({ name = "HN", url = "https://x/feed", max_keep = 2, fetch = function() return {} end })
+        plugin:addSource({ name = "Other", url = "https://x/other", fetch = function() return {} end })
+        for i = 1, 5 do
+            local article = { title = "HN " .. i, url = "https://x/feed/" .. i, source = "HN" }
+            plugin.cache_keys[plugin:articleKey(article)] = true
+            table.insert(plugin.cache, article)
+        end
+        local other = { title = "Other 1", url = "https://x/other/1", source = "Other" }
+        plugin.cache_keys[plugin:articleKey(other)] = true
+        table.insert(plugin.cache, other)
+        local removed = plugin:trim_cache()
+        assert.are.equal(3, removed)
+        assert.are.equal(3, #plugin.cache)
+        assert.are.equal("HN 4", plugin.cache[1].title)
+        assert.are.equal("HN 5", plugin.cache[2].title)
+        assert.are.equal("Other 1", plugin.cache[3].title)
+        assert.is_nil(plugin.cache_keys["https://x/feed/1"])
+        reset_root()
+    end)
+
     it("sync skips disabled sources and gates image fetching per source", function()
         local plugin = AlfaFeedSync:new({})
         local fetch_counts = { disabled = 0, images_off = 0, images_on = 0 }

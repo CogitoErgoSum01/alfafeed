@@ -32,6 +32,63 @@ local AlfaFeedSync = WidgetContainer:extend({
 
 local MAX_PER_FEED = 20
 
+local SOURCE_DEFAULTS = {
+    source_type = "url",
+    content_mode = "summary",
+    date_preference = "published",
+    fetch_timeout = 30,
+    show_title = true,
+    show_author = true,
+    show_date = true,
+    show_image = true,
+    show_description = true,
+    max_keep = 100,
+    report_broken = true,
+    icon = "",
+}
+
+local SOURCE_LIST_FIELDS = { "keywords_blacklist", "keywords_whitelist", "tags" }
+
+local function sourceDefaults()
+    local out = {}
+    for k, v in pairs(SOURCE_DEFAULTS) do
+        out[k] = v
+    end
+    for _, k in ipairs(SOURCE_LIST_FIELDS) do
+        out[k] = {}
+    end
+    out.empty_streak = 0
+    return out
+end
+
+local function applySourceOptions(target, opts)
+    local defaults = sourceDefaults()
+    for k, v in pairs(defaults) do
+        if type(opts) == "table" and opts[k] ~= nil then
+            target[k] = opts[k]
+        elseif target[k] == nil then
+            target[k] = v
+        end
+    end
+    for _, k in ipairs(SOURCE_LIST_FIELDS) do
+        if type(target[k]) ~= "table" then
+            target[k] = {}
+        end
+    end
+    if type(target.fetch_timeout) ~= "number" or target.fetch_timeout <= 0 then
+        target.fetch_timeout = defaults.fetch_timeout
+    end
+    if type(target.max_keep) ~= "number" or target.max_keep <= 0 then
+        target.max_keep = defaults.max_keep
+    end
+    return target
+end
+
+function AlfaFeedSync:source_defaults()
+    local _ = self
+    return sourceDefaults()
+end
+
 local IMAGE_MAX_BYTES = 2 * 1024 * 1024
 local IMAGE_BLOCK_TIMEOUT = 5
 local IMAGE_TOTAL_TIMEOUT = 15
@@ -238,8 +295,12 @@ function AlfaFeedSync:load_opml_sources()
             enabled = override.enabled ~= false,
             fetch_images = override.fetch_images ~= false,
         }
+        applySourceOptions(source, override)
         source.fetch = function()
-            return self:fetch_feed(source.url, source.name)
+            return self:fetch_feed(source.url, source.name, {
+                date_preference = source.date_preference,
+                fetch_timeout = source.fetch_timeout,
+            })
         end
         self:addSource(source)
     end
@@ -261,8 +322,12 @@ function AlfaFeedSync:load_opml_sources()
                 enabled = override.enabled ~= false,
                 fetch_images = override.fetch_images ~= false,
             }
+            applySourceOptions(source, override)
             source.fetch = function()
-                return self:fetch_feed(source.url, source.name)
+                return self:fetch_feed(source.url, source.name, {
+                    date_preference = source.date_preference,
+                    fetch_timeout = source.fetch_timeout,
+                })
             end
             self:addSource(source)
             added = added + 1
@@ -287,7 +352,7 @@ function AlfaFeedSync:validate_source_edit(name, url)
     return trimmed_name, trimmed_url
 end
 
-function AlfaFeedSync:save_source_edit(source_url, name, url, enabled, fetch_images)
+function AlfaFeedSync:save_source_edit(source_url, name, url, enabled, fetch_images, opts)
     local valid_name, valid_url = self:validate_source_edit(name, url)
     if not valid_name then
         return false, valid_url
@@ -302,23 +367,22 @@ function AlfaFeedSync:save_source_edit(source_url, name, url, enabled, fetch_ima
     if not target then
         return false, "unknown source"
     end
-    local record = {
+    local record = applySourceOptions({
         name = valid_name,
         url = valid_url,
         enabled = enabled ~= false,
         fetch_images = fetch_images ~= false,
-    }
+    }, opts)
     self.source_overrides[source_url] = record
-    target.name = valid_name
-    target.url = valid_url
+    for k, v in pairs(record) do
+        target[k] = v
+    end
     target.opml_url = target.opml_url or source_url
-    target.enabled = record.enabled
-    target.fetch_images = record.fetch_images
     self:save_source_overrides()
     return true
 end
 
-function AlfaFeedSync:add_source(name, url, enabled, fetch_images)
+function AlfaFeedSync:add_source(name, url, enabled, fetch_images, opts)
     local valid_name, valid_url = self:validate_source_edit(name, url)
     if not valid_name then
         return false, valid_url
@@ -328,12 +392,12 @@ function AlfaFeedSync:add_source(name, url, enabled, fetch_images)
             return false, "source already exists"
         end
     end
-    local record = {
+    local record = applySourceOptions({
         name = valid_name,
         url = valid_url,
         enabled = enabled ~= false,
         fetch_images = fetch_images ~= false,
-    }
+    }, opts)
     self.source_overrides[valid_url] = record
     local source = {
         name = valid_name,
@@ -342,8 +406,12 @@ function AlfaFeedSync:add_source(name, url, enabled, fetch_images)
         enabled = record.enabled,
         fetch_images = record.fetch_images,
     }
+    applySourceOptions(source, record)
     source.fetch = function()
-        return self:fetch_feed(source.url, source.name)
+        return self:fetch_feed(source.url, source.name, {
+            date_preference = source.date_preference,
+            fetch_timeout = source.fetch_timeout,
+        })
     end
     self:addSource(source)
     self:save_source_overrides()
@@ -538,7 +606,7 @@ function AlfaFeedSync:fetch_source_images(source, articles, progress_cb)
     return counts
 end
 
-function AlfaFeedSync:fetch_raw(url)
+function AlfaFeedSync:fetch_raw(url, timeout_s)
     local _ = self
     local ltn12 = runtime_require("ltn12")
     local socketutil = runtime_require("socketutil")
@@ -559,7 +627,15 @@ function AlfaFeedSync:fetch_raw(url)
     end
     local sink = {}
     if socketutil then
-        socketutil:set_timeout(socketutil.LARGE_BLOCK_TIMEOUT, socketutil.LARGE_TOTAL_TIMEOUT)
+        if timeout_s then
+            local t = math.floor(tonumber(timeout_s) or 30)
+            if t < 1 then
+                t = 1
+            end
+            socketutil:set_timeout(t, t)
+        else
+            socketutil:set_timeout(socketutil.LARGE_BLOCK_TIMEOUT, socketutil.LARGE_TOTAL_TIMEOUT)
+        end
     end
     local ok, code, _, status = client.request({ url = url, sink = ltn12.sink.table(sink) })
     if socketutil then
@@ -571,7 +647,78 @@ function AlfaFeedSync:fetch_raw(url)
     return table.concat(sink)
 end
 
-function AlfaFeedSync:parse_feed(xml, source_name)
+function AlfaFeedSync:parse_probe(xml, url)
+    local _ = self
+    local probe = {}
+    if type(xml) ~= "string" then
+        return probe
+    end
+    probe.title = xml_tag(xml, "title")
+    local image = xml_tag_raw(xml, "image")
+    if image then
+        probe.icon_url = xml_tag(image, "url")
+    end
+    if not probe.icon_url and type(url) == "string" then
+        local origin = url:match("^(https?://[^/]+)")
+        if origin then
+            probe.icon_url = origin .. "/favicon.ico"
+        end
+    end
+    return probe
+end
+
+function AlfaFeedSync:probe_feed(url)
+    local xml = self:fetch_raw(url, 10)
+    if not xml then
+        return nil
+    end
+    return self:parse_probe(xml, url)
+end
+
+function AlfaFeedSync:download_icon(icon_url, key)
+    if not icon_url or icon_url == "" then
+        return nil
+    end
+    local bytes = self:fetch_raw(icon_url)
+    if not bytes or bytes == "" or #bytes > IMAGE_MAX_BYTES then
+        return nil
+    end
+    local dir = self:data_dir()
+    if not dir then
+        return nil
+    end
+    local icons_dir = dir .. "/icons"
+    self:make_dir(icons_dir)
+    local clean_url = icon_url:gsub("%?.*$", "")
+    local ext = clean_url:match("%.(%w+)$") or "png"
+    ext = ext:lower()
+    if ext ~= "png" and ext ~= "jpg" and ext ~= "jpeg" and ext ~= "gif" and ext ~= "webp" and ext ~= "ico" then
+        ext = "png"
+    end
+    local safe = tostring(key or icon_url):gsub("[^%w%-]", "_"):sub(1, 60)
+    local filename = safe .. "." .. ext
+    local fh = io.open(icons_dir .. "/" .. filename, "wb")
+    if not fh then
+        return nil
+    end
+    fh:write(bytes)
+    fh:close()
+    return filename
+end
+
+function AlfaFeedSync:icon_path(record)
+    local icon = record and record.icon
+    if not icon or icon == "" then
+        return nil
+    end
+    local dir = self:data_dir()
+    if not dir then
+        return nil
+    end
+    return dir .. "/icons/" .. icon
+end
+
+function AlfaFeedSync:parse_feed(xml, source_name, date_preference)
     local _ = self
     local articles = {}
     if type(xml) ~= "string" then
@@ -584,7 +731,9 @@ function AlfaFeedSync:parse_feed(xml, source_name)
             title = xml_tag(block, "title") or "Untitled",
             url = link,
             author = xml_tag(block, "dc:creator") or xml_tag(block, "author"),
-            published_at = xml_tag(block, "pubDate") or xml_tag(block, "published"),
+            published_at = date_preference == "updated"
+                and (xml_tag(block, "updated") or xml_tag(block, "pubDate") or xml_tag(block, "published"))
+                or (xml_tag(block, "pubDate") or xml_tag(block, "published")),
             summary = xml_tag(block, "description"),
             content_html = content,
             source = source_name,
@@ -599,7 +748,9 @@ function AlfaFeedSync:parse_feed(xml, source_name)
                 title = xml_tag(block, "title") or "Untitled",
                 url = link,
                 author = xml_tag(block, "author"),
-                published_at = xml_tag(block, "published") or xml_tag(block, "updated"),
+                published_at = date_preference == "updated"
+                    and (xml_tag(block, "updated") or xml_tag(block, "published"))
+                    or (xml_tag(block, "published") or xml_tag(block, "updated")),
                 summary = xml_tag(block, "summary"),
                 content_html = content,
                 source = source_name,
@@ -609,16 +760,42 @@ function AlfaFeedSync:parse_feed(xml, source_name)
     return articles
 end
 
-function AlfaFeedSync:fetch_feed(url, source_name)
-    local xml, err = self:fetch_raw(url)
+function AlfaFeedSync:fetch_feed(url, source_name, opts)
+    opts = opts or {}
+    local xml, err = self:fetch_raw(url, opts.fetch_timeout)
     if not xml then
         return {}, err
     end
-    local articles = self:parse_feed(xml, source_name)
+    local articles = self:parse_feed(xml, source_name, opts.date_preference)
     while #articles > self.max_per_feed do
         table.remove(articles)
     end
     return articles
+end
+
+function AlfaFeedSync:article_matches_keywords(article, source)
+    local _ = self
+    local blacklist = (source and source.keywords_blacklist) or {}
+    local whitelist = (source and source.keywords_whitelist) or {}
+    if #blacklist == 0 and #whitelist == 0 then
+        return true
+    end
+    local haystack = ((article.title or "") .. " " .. (article.summary or "")
+        .. " " .. (article.content_html or "")):lower()
+    for _, kw in ipairs(blacklist) do
+        if kw ~= "" and haystack:find(tostring(kw):lower(), 1, true) then
+            return false
+        end
+    end
+    if #whitelist > 0 then
+        for _, kw in ipairs(whitelist) do
+            if kw ~= "" and haystack:find(tostring(kw):lower(), 1, true) then
+                return true
+            end
+        end
+        return false
+    end
+    return true
 end
 
 function AlfaFeedSync:normalize_article(article)
@@ -701,6 +878,70 @@ function AlfaFeedSync:getCachedArticles()
     return out
 end
 
+function AlfaFeedSync:_note_fetch_outcome(source, count)
+    local key = source.opml_url or source.url
+    local record = key and self.source_overrides[key]
+    if count > 0 then
+        if (source.empty_streak or 0) ~= 0 then
+            source.empty_streak = 0
+            if record then
+                record.empty_streak = 0
+                self:save_source_overrides()
+            end
+        end
+    else
+        source.empty_streak = (source.empty_streak or 0) + 1
+        if record then
+            record.empty_streak = source.empty_streak
+            self:save_source_overrides()
+        end
+    end
+end
+
+function AlfaFeedSync:source_is_broken(source)
+    local _ = self
+    return source.report_broken ~= false and (source.empty_streak or 0) >= 3
+end
+
+function AlfaFeedSync:trim_cache()
+    local caps = {}
+    for _, source in ipairs(self.sources) do
+        if source.name and type(source.max_keep) == "number" and source.max_keep > 0 then
+            caps[source.name] = source.max_keep
+        end
+    end
+    if not next(caps) then
+        return 0
+    end
+    local kept = {}
+    local from_end = {}
+    local removed = 0
+    for i = #self.cache, 1, -1 do
+        local article = self.cache[i]
+        local cap = caps[article.source]
+        from_end[article.source] = (from_end[article.source] or 0) + 1
+        if not cap or from_end[article.source] <= cap then
+            table.insert(kept, article)
+        else
+            removed = removed + 1
+            local key = self:articleKey(article)
+            if key then
+                self.cache_keys[key] = nil
+            end
+            local path = self:epub_path(article, self._export_dir)
+            if path then
+                os.remove(path)
+            end
+        end
+    end
+    local restored = {}
+    for i = #kept, 1, -1 do
+        table.insert(restored, kept[i])
+    end
+    self.cache = restored
+    return removed
+end
+
 function AlfaFeedSync:sync(export_dir, progress_cb)
     self._export_dir = export_dir
     local added_articles = {}
@@ -721,10 +962,11 @@ function AlfaFeedSync:sync(export_dir, progress_cb)
             local ok, result, err = pcall(source.fetch)
             if ok and type(result) == "table" and err == nil then
                 for _, article in ipairs(result) do
-                    if self:storeArticle(article) then
+                    if self:article_matches_keywords(article, source) and self:storeArticle(article) then
                         table.insert(added_articles, article)
                     end
                 end
+                self:_note_fetch_outcome(source, #result)
                 if source.fetch_images ~= false then
                     local counts = self:fetch_source_images(source, result, progress_cb)
                     images_fetched = images_fetched + counts.fetched
@@ -734,9 +976,11 @@ function AlfaFeedSync:sync(export_dir, progress_cb)
                 end
             else
                 failed = failed + 1
+                self:_note_fetch_outcome(source, 0)
             end
         end
     end
+    self:trim_cache()
     local exported = self:export_articles(
         self:_missing_epub_articles(added_articles, export_dir), export_dir, progress_cb)
     self:save_cache()
@@ -803,6 +1047,14 @@ end
 
 function AlfaFeedSync:buildEPUB(articles, output_path)
     local _ = self
+    local function flags_for(article)
+        for _, s in ipairs(self.sources) do
+            if s.name == article.source then
+                return s
+            end
+        end
+        return {}
+    end
     local has_archiver, Archiver = pcall(require, "ffi/archiver")
     if has_archiver and Archiver.Writer then
         local writer = Archiver.Writer:new()
@@ -823,7 +1075,8 @@ function AlfaFeedSync:buildEPUB(articles, output_path)
             for i = 1, #articles do
                 opf = opf .. '<item id="c' .. i .. '" href="c' .. i .. '.xhtml" media-type="application/xhtml+xml"/>'
                 local article_key = self:articleKey(articles[i])
-                local pending = article_key and self._pending_images and self._pending_images[article_key]
+                local pending = flags_for(articles[i]).show_image ~= false
+                    and article_key and self._pending_images and self._pending_images[article_key]
                 if pending then
                     for j, img in ipairs(pending) do
                         local ext = img.name:match("%.([^.]+)$")
@@ -850,7 +1103,9 @@ function AlfaFeedSync:buildEPUB(articles, output_path)
             writer:addFileFromMemory("OEBPS/toc.ncx", ncx)
             for i, article in ipairs(articles) do
                 local chapter_key = self:articleKey(article)
-                local pending = chapter_key and self._pending_images and self._pending_images[chapter_key]
+                local flags = flags_for(article)
+                local pending = flags.show_image ~= false
+                    and chapter_key and self._pending_images and self._pending_images[chapter_key]
                 local by_url = {}
                 if pending then
                     for _, img in ipairs(pending) do
@@ -858,10 +1113,25 @@ function AlfaFeedSync:buildEPUB(articles, output_path)
                     end
                 end
                 local html = '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>'
-                    .. xml_escape(article.title or "") .. '</title></head><body><h1>'
-                    .. xml_escape(article.title or "") .. '</h1>'
-                    .. self:_localize_html(article.content_html or "", by_url)
-                    .. '</body></html>'
+                    .. xml_escape(article.title or "") .. '</title></head><body>'
+                if flags.show_title ~= false then
+                    html = html .. '<h1>' .. xml_escape(article.title or "") .. '</h1>'
+                end
+                if flags.show_author ~= false and article.author and article.author ~= "" then
+                    html = html .. '<p class="author">' .. xml_escape(article.author) .. '</p>'
+                end
+                if flags.show_date ~= false and article.published_at and article.published_at ~= "" then
+                    html = html .. '<p class="date">' .. xml_escape(article.published_at) .. '</p>'
+                end
+                if flags.show_description ~= false and article.summary and article.summary ~= ""
+                    and article.summary ~= article.content_html then
+                    html = html .. '<p>' .. xml_escape(article.summary) .. '</p>'
+                end
+                local body_html = article.content_html or ""
+                if flags.content_mode == "plain" then
+                    body_html = "<p>" .. xml_escape(body_html:gsub("<[^>]*>", " "):gsub("%s+", " ")) .. "</p>"
+                end
+                html = html .. self:_localize_html(body_html, by_url) .. '</body></html>'
                 writer:addFileFromMemory("OEBPS/c" .. i .. ".xhtml", html)
                 if pending then
                     for _, img in ipairs(pending) do
