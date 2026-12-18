@@ -342,6 +342,98 @@ function Row:onHold(_, ges)
     end
 end
 
+local function iconBtn(icon, cb, parent)
+    local btn_size = Size.item.height_default
+    return IconButton:new{ icon = icon, width = btn_size, height = btn_size, callback = cb, show_parent = parent }
+end
+
+local function buildNavBar(opts)
+    local sw = opts.width
+    local pad = Size.padding.large
+    local top_h = Size.item.height_large + Size.padding.small
+    local gap_w = Screen:scaleBySize(16)
+    local edge_w = Screen:scaleBySize(20)
+    local function wrapCallback(action)
+        return function()
+            if action.callback then action.callback() end
+        end
+    end
+    local function renderAction(action)
+        if action.logo then
+            local fh = io.open(action.logo, "r")
+            if fh then
+                fh:close()
+                local logo_image = makeImage(action.logo, Size.item.height_large, Size.item.height_large)
+                if logo_image then
+                    local logo_dimen = Geom:new{ w = Size.item.height_large, h = Size.item.height_large }
+                    local cb = wrapCallback(action)
+                    local widget = InputContainer:new{
+                        dimen = logo_dimen,
+                        ges_events = { Tap = { GestureRange:new{ ges = "tap", range = logo_dimen } } },
+                        logo_image,
+                    }
+                    widget.onTap = function(_, _, ges)
+                        if ges and ges.pos and logo_dimen:contains(ges.pos) then
+                            cb()
+                            return true
+                        end
+                    end
+                    return widget
+                end
+            end
+            return iconBtn(action.icon or "home", wrapCallback(action), opts.show_parent)
+        end
+        if action.text then
+            return Button:new{
+                text = action.text,
+                callback = wrapCallback(action),
+                bordersize = 0,
+                show_parent = opts.show_parent,
+            }
+        end
+        return iconBtn(action.icon, wrapCallback(action), opts.show_parent)
+    end
+    local close_widget
+    local function renderSide(actions, edge_first)
+        local children = {}
+        local rendered = {}
+        if edge_first then table.insert(children, HorizontalSpan:new{ width = edge_w }) end
+        for idx_, action in ipairs(actions or {}) do
+            if idx_ > 1 then table.insert(children, HorizontalSpan:new{ width = gap_w }) end
+            local widget = renderAction(action)
+            table.insert(children, widget)
+            table.insert(rendered, widget)
+            if action.id == "close" then close_widget = widget end
+        end
+        if not edge_first then table.insert(children, HorizontalSpan:new{ width = edge_w }) end
+        children.align = "center"
+        return HorizontalGroup:new(children), rendered
+    end
+    local left_group, left_widgets = renderSide(opts.left, true)
+    local right_group, right_widgets = renderSide(opts.right, false)
+    local side_w = math.max(left_group:getSize().w, right_group:getSize().w)
+    local title_w = sw - side_w*2 - pad*2
+    local title_widget = TextWidget:new{
+        text = opts.title or "",
+        face = Font:getFace(opts.title_face or "smallinfofontbold", opts.title_size),
+        max_width = title_w,
+    }
+    local top_bar = FrameContainer:new{
+        padding = Size.padding.small,
+        padding_left = pad,
+        padding_right = pad,
+        bordersize = 0,
+        background = Blitbuffer.COLOR_WHITE,
+        HorizontalGroup:new{
+            align = "center",
+            LeftContainer:new{ dimen = Geom:new{ w = side_w, h = top_h }, left_group },
+            CenterContainer:new{ dimen = Geom:new{ w = title_w, h = top_h }, title_widget },
+            RightContainer:new{ dimen = Geom:new{ w = side_w, h = top_h }, right_group },
+        }
+    }
+    return top_bar, close_widget, { left = left_widgets, right = right_widgets }
+end
+
 local NewsScreen = InputContainer:extend{
     title = "",
     items = nil,
@@ -353,6 +445,8 @@ local NewsScreen = InputContainer:extend{
     on_toggle_view = nil,
     on_filter = nil,
     on_sync = nil,
+    navbar_left = nil,
+    navbar_right = nil,
     show_parent = nil,
 }
 
@@ -370,85 +464,27 @@ end
 function NewsScreen:build()
     local sw, sh = Screen:getWidth(), Screen:getHeight()
     local pad = Size.padding.large
-    local top_h = Size.item.height_large + Size.padding.small
     local btn_size = Size.item.height_default
 
-    local function iconBtn(icon, cb)
-        return IconButton:new{ icon = icon, width = btn_size, height = btn_size, callback = cb, show_parent = self }
-    end
-
-    local gap_w = Screen:scaleBySize(16)
-    local edge_w = Screen:scaleBySize(20)
-    local logo_widget
-    if self.logo_path then
-        local fh = io.open(self.logo_path, "r")
-        if fh then
-            fh:close()
-            local logo_image = makeImage(self.logo_path, Size.item.height_large, Size.item.height_large)
-            if logo_image then
-                local logo_dimen = Geom:new{ w = Size.item.height_large, h = Size.item.height_large }
-                logo_widget = InputContainer:new{
-                    dimen = logo_dimen,
-                    ges_events = { Tap = { GestureRange:new{ ges = "tap", range = logo_dimen } } },
-                    logo_image,
-                }
-                logo_widget.onTap = function(_, _, ges)
-                    if ges and ges.pos and logo_dimen:contains(ges.pos) then
-                        if self.on_home then self.on_home() end
-                        return true
-                    end
-                end
-            end
-        end
-    end
-    local left_children = { HorizontalSpan:new{ width = edge_w } }
-    if logo_widget then
-        table.insert(left_children, logo_widget)
-    else
-        table.insert(left_children, iconBtn("home", function() if self.on_home then self.on_home() end end))
-    end
-    left_children.align = "center"
-    local left_group = HorizontalGroup:new(left_children)
-    local right_group = HorizontalGroup:new{
-        align = "center",
-        Button:new{
-            text = _("Sync"),
-            callback = function() if self.on_sync then self.on_sync() end end,
-            bordersize = 0,
-            show_parent = self,
+    local nav_bar, nav_close, nav_widgets = buildNavBar({
+        width = sw,
+        title = self.title or "",
+        show_parent = self,
+        left = self.navbar_left or {
+            { logo = self.logo_path, icon = "home", callback = function() if self.on_home then self.on_home() end end },
         },
-        HorizontalSpan:new{ width = gap_w },
-        iconBtn("appbar.search", function() if self.on_search then self.on_search() end end),
-        HorizontalSpan:new{ width = gap_w },
-        iconBtn("appbar.menu", function() if self.on_filter then self.on_filter() end end),
-        HorizontalSpan:new{ width = gap_w },
-        iconBtn("appbar.settings", function() if self.on_settings then self.on_settings() end end),
-        HorizontalSpan:new{ width = gap_w },
-        iconBtn("close", function() if self.on_close then self.on_close() end end),
-        HorizontalSpan:new{ width = edge_w },
-    }
+        right = self.navbar_right or {
+            { text = _("Sync"), callback = function() if self.on_sync then self.on_sync() end end },
+            { icon = "appbar.search", callback = function() if self.on_search then self.on_search() end end },
+            { icon = "appbar.menu", callback = function() if self.on_filter then self.on_filter() end end },
+            { icon = "appbar.settings", callback = function() if self.on_settings then self.on_settings() end end },
+            { icon = "close", id = "close", callback = function() if self.on_close then self.on_close() end end },
+        },
+    })
+    self.nav_widgets = nav_widgets
+    self.close_button = nav_close
+    local top_bar = nav_bar
 
-    local side_w = math.max(left_group:getSize().w, right_group:getSize().w)
-    local title_w = sw - side_w*2 - pad*2
-    local title_widget = TextWidget:new{
-        text = self.title or "",
-        face = Font:getFace("smallinfofontbold"),
-        max_width = title_w,
-    }
-
-    local top_bar = FrameContainer:new{
-        padding = Size.padding.small,
-        padding_left = pad,
-        padding_right = pad,
-        bordersize = 0,
-        background = Blitbuffer.COLOR_WHITE,
-        HorizontalGroup:new{
-            align = "center",
-            LeftContainer:new{ dimen = Geom:new{ w = side_w, h = top_h }, left_group },
-            CenterContainer:new{ dimen = Geom:new{ w = title_w, h = top_h }, title_widget },
-            RightContainer:new{ dimen = Geom:new{ w = side_w, h = top_h }, right_group },
-        }
-    }
 
     local sep = LineWidget:new{ dimen = Geom:new{ w = sw, h = Size.line.medium }, background = Blitbuffer.COLOR_DARK_GRAY }
 
@@ -494,11 +530,11 @@ function NewsScreen:build()
         background = Blitbuffer.COLOR_WHITE,
         HorizontalGroup:new{
             align = "center",
-            iconBtn("chevron.left", function() self:gotoPage(self.page - 1) end),
+            iconBtn("chevron.left", function() self:gotoPage(self.page - 1) end, self),
             HorizontalSpan:new{ width = pad },
             TextWidget:new{ text = self.page .. " / " .. pages, face = Font:getFace("smallinfofont") },
             HorizontalSpan:new{ width = pad },
-            iconBtn("chevron.right", function() self:gotoPage(self.page + 1) end),
+            iconBtn("chevron.right", function() self:gotoPage(self.page + 1) end, self),
         }
     }
 
@@ -966,7 +1002,8 @@ function AlfaFeed:syncNow()
     end)
 end
 
-function AlfaFeed:makeScreen(title, items)
+function AlfaFeed:makeScreen(title, items, opts)
+    opts = opts or {}
     self:closeScreen()
     local screen
     screen = NewsScreen:new{
@@ -981,6 +1018,8 @@ function AlfaFeed:makeScreen(title, items)
         on_search = function() self:openSearch() end,
         on_filter = function() self:openViewFilterDialog() end,
         on_sync = function() self:syncNow() end,
+        navbar_left = opts.navbar_left,
+        navbar_right = opts.navbar_right,
         show_parent = self,
     }
     self.screen_widget = screen
@@ -1046,6 +1085,7 @@ local SettingsScreen = InputContainer:extend{
     covers_fullscreen = true,
     title = nil,
     on_close = nil,
+    on_back = nil,
 }
 
 function SettingsScreen:init()
@@ -1058,40 +1098,33 @@ end
 
 function SettingsScreen:build()
     local sw, sh = Screen:getWidth(), Screen:getHeight()
-    local pad = Size.padding.large
-    local btn_size = Size.item.height_default
-    self.close_button = IconButton:new{
-        icon = "close",
-        width = btn_size,
-        height = btn_size,
-        callback = function()
-            if self.on_close then
+    local function settingsNavCallback(use_back)
+        return function()
+            if use_back and self.on_back then
+                self.on_back()
+            elseif self.on_close then
                 self.on_close()
             else
                 self.show_parent:closeSettings()
             end
-        end,
+        end
+    end
+    local top_bar, close_widget, nav_widgets = buildNavBar({
+        width = sw,
+        title = self.title or _("Settings"),
+        title_face = "cfont",
+        title_size = 22,
         show_parent = self,
-    }
-    local title_widget = TextWidget:new{ text = self.title or _("Settings"), face = Font:getFace("cfont", 22) }
-    local title_w = title_widget:getSize().w
-    local used_w = btn_size + Size.padding.small + title_w + Size.padding.large + btn_size
-    local spacer_w = math.max(0, sw - 2 * pad - used_w)
-    local top_bar = FrameContainer:new{
-        padding = Size.padding.small,
-        padding_left = pad,
-        padding_right = pad,
-        bordersize = 0,
-        background = Blitbuffer.COLOR_WHITE,
-        HorizontalGroup:new{
-            align = "center",
-            IconWidget:new{ icon = "appbar.settings", width = btn_size, height = btn_size, alpha = true },
-            HorizontalSpan:new{ width = Size.padding.small },
-            title_widget,
-            HorizontalSpan:new{ width = spacer_w },
-            self.close_button,
+        left = {
+            { icon = "chevron.left", callback = settingsNavCallback(true) },
         },
-    }
+        right = {
+            { icon = "close", id = "close", callback = settingsNavCallback(false) },
+        },
+    })
+    self.close_button = close_widget
+    self.nav_widgets = nav_widgets
+
     local sep = LineWidget:new{
         dimen = Geom:new{ w = sw, h = Size.line.medium },
         background = Blitbuffer.COLOR_DARK_GRAY,
@@ -1279,8 +1312,15 @@ function AlfaFeed:showFeedManager()
             callback = function() end,
         })
     end
-    self:makeScreen(T(_("Feeds · %1"), #sync_plugin.sources), items)
-    self.screen_widget.on_close = function() self:showSettings() end
+    self:makeScreen(T(_("Feeds · %1"), #sync_plugin.sources), items, {
+        navbar_left = {
+            { icon = "chevron.left", callback = function() self:showSettings() end },
+        },
+        navbar_right = {
+            { text = _("Add source"), callback = function() self:openSourceEditor(sync_plugin, nil) end },
+            { icon = "close", id = "close", callback = function() self:closeScreen() end },
+        },
+    })
 end
 
 function AlfaFeed:openSourceEditor(sync_plugin, source)
