@@ -16,3 +16,15 @@ Run `luacheck alfafeed.koplugin/sync.lua alfafeed.koplugin/_meta.lua` and `buste
 - Deliberate simplifications: no modal/toast stack reordering, no container event propagation to children, and key matching is reduced to the `Close` binding.
 - Regression guard: a check recreates the PR #66 failure shape (navigation side effect inside `onCloseWidget`) and asserts the landing check detects it, so close-behaviour regressions fail in the harness instead of on device.
 - Known gap documented by a harness check: `NewsScreen` and `SettingsScreen` bind the Close key but define no `onClose` handler, so device Back is currently unhandled on those screens.
+
+## E2E (emulator)
+
+`tests/e2e/run.sh` runs the kept-after-cancel scenario (#115, issue #116) inside a real KOReader emulator runtime: a throwaway sandbox home with a copy of `alfafeed.koplugin` plus a test-only driver plugin, a loopback fixture feed server, then deterministic asserts on the produced EPUBs (embedded images, well-formed XHTML). The dev emulator install is never mutated; the sandbox is deleted afterwards unless `ALFAFEED_E2E_KEEP=1`.
+
+```sh
+ALFAFEED_KO_EMULATOR=/path/to/koreader-x86_64.AppImage ./tests/e2e/run.sh
+```
+
+Pinned runtime for the baseline: KOReader v2026.07.1 emulator (same version as the #115 device report). Optional env: `ALFAFEED_E2E_PORT` (loopback fixture port, default 18765), `ALFAFEED_E2E_TIMEOUT` (seconds, default 240). Monitor a run with `ALFAFEED_E2E_KEEP=1` and `tail -f <sandbox>/emu.log`.
+
+Baseline expectation until the #115 fix lands: the e2e run is red (kept EPUBs lose images and carry bare markup) - that red run is the regression proof. The fix turns it green without driver changes. CI runs the same harness as the `e2e-smoke` job (pinned v2026.07.1 runtime tarball, cached, under Xvfb, sandbox uploaded as an artifact); it stays non-required while red and becomes a required check once the #115 fix goes green. The portable `busted spec` gate above stays mandatory either way.
