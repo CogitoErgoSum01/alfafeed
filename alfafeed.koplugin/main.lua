@@ -623,6 +623,20 @@ function AlfaFeed:open()
 end
 
 function AlfaFeed:closeScreen()
+    if self.screen_widget or self.settings_widget then
+        local has_other = false
+        for _, e in ipairs(UIManager._window_stack) do
+            local w = e.widget
+            if w ~= self.screen_widget and w ~= self.settings_widget then
+                has_other = true
+                break
+            end
+        end
+        if not has_other then
+            local FileManager = require("apps/filemanager/filemanager")
+            FileManager:showFiles()
+        end
+    end
     if self.settings_widget then
         UIManager:close(self.settings_widget)
         self.settings_widget = nil

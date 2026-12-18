@@ -225,7 +225,16 @@ package.preload["luasettings"] = function()
 end
 package.preload["libs/libkoreader-lfs"] = function() return lfs_stub end
 package.preload["apps/reader/readerui"] = function() return ReaderUIStub end
-package.preload["apps/filemanager/filemanager"] = function() return { instance = nil } end
+package.preload["apps/filemanager/filemanager"] = function()
+    return {
+        instance = nil,
+        shown_count = 0,
+        showFiles = function(self)
+            self.shown_count = self.shown_count + 1
+            UIManager:show({ name = "FileManager" })
+        end,
+    }
+end
 package.preload["gettext"] = function() return function(s) return s end end
 package.preload["ffi/util"] = function()
     local function tpl(fmt, ...)
@@ -455,6 +464,40 @@ check("AC3 Close button lands on list, no exit", function()
     expect(not contains_widget(dialog), "dialog still on stack")
     expect(inst.screen_widget ~= nil and contains_widget(inst.screen_widget), "list screen not on stack")
     expect(not contains_widget(reader), "reader still on stack")
+    return true
+end)
+
+check("exit101 closeScreen with only AlfaFeed on stack shows FileManager, no exit", function()
+    UIManager:reset()
+    local FM = require("apps/filemanager/filemanager")
+    local before = FM.shown_count or 0
+    local inst = new_instance(bfile)
+    local screen = { name = "AlfaFeedScreen" }
+    inst.screen_widget = screen
+    UIManager:show(screen)
+    inst:closeScreen()
+    expect(not UIManager.exited, "app exited (empty stack)")
+    expect((FM.shown_count or 0) == before + 1, "FileManager not shown")
+    expect(not contains_widget(screen), "screen still on stack")
+    expect(inst.screen_widget == nil, "screen_widget not cleared")
+    return true
+end)
+
+check("exit101 closeScreen with FileManager beneath does not force a new one", function()
+    UIManager:reset()
+    local FM = require("apps/filemanager/filemanager")
+    local before = FM.shown_count or 0
+    local inst = new_instance(bfile)
+    local fm = { name = "FileManager" }
+    local screen = { name = "AlfaFeedScreen" }
+    inst.screen_widget = screen
+    UIManager:show(fm)
+    UIManager:show(screen)
+    inst:closeScreen()
+    expect(not UIManager.exited, "app exited")
+    expect((FM.shown_count or 0) == before, "FileManager forced despite underlying window")
+    expect(contains_widget(fm), "underlying FileManager gone")
+    expect(not contains_widget(screen), "screen still on stack")
     return true
 end)
 
