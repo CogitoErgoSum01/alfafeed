@@ -24,7 +24,18 @@ for path in sorted(news_dir.rglob("*.epub")):
     title = chapter.split("<title>", 1)[1].split("</title>", 1)[0]
     epubs[title] = {"path": path, "names": names, "chapter": chapter, "opf": opf}
 
-check("later_source_absent", not any("E2ELater" in str(p) for p in news_dir.rglob("*.epub")))
+mode = sys.argv[2] if len(sys.argv) > 2 else "kept"
+if mode == "complete":
+    later = epubs.get("Later Article")
+    check("later_epub_exists", later is not None)
+    if later is not None:
+        try:
+            parse_xhtml(later["chapter"].encode())
+            check("later_xhtml_wellformed", True)
+        except ElementTree.ParseError as error:
+            check("later_xhtml_wellformed", False, str(error))
+else:
+    check("later_source_absent", not any("E2ELater" in str(p) for p in news_dir.rglob("*.epub")))
 
 image = epubs.get("Image Article")
 check("image_epub_exists", image is not None)

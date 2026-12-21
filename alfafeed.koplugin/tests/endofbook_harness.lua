@@ -1351,6 +1351,8 @@ check("sync cancel during images leaves disk cache unchanged and records partial
     expect(tostring(err):find("AlfaFeedSyncCancelled", 1, true) ~= nil, "abort error is not the cancel sentinel: " .. tostring(err))
     expect(sync_plugin._sync_partial ~= nil and #sync_plugin._sync_partial.added == 1, "partial added articles not recorded")
     expect(read_all(cache_path) == cache_before, "disk cache changed after cancel")
+    sync_plugin:fetch_kept_images(sync_plugin._sync_partial.added)
+    expect(sync_plugin._pending_images["https://cancel.example/1"] ~= nil, "kept images not fetched for partial articles")
     sync_plugin:_cleanup_pending_images()
     return true
 end)

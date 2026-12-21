@@ -121,6 +121,37 @@ local function xml_escape(text)
     return (text:gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;"))
 end
 
+local function escape_stray_markup(text)
+    local out = {}
+    local i = 1
+    while i <= #text do
+        local ch = text:sub(i, i)
+        if ch == "&" then
+            local rest = text:sub(i)
+            local entity = rest:match("^&%a[%w]*;") or rest:match("^&#%d+;") or rest:match("^&#x%x+;")
+            if entity then
+                table.insert(out, entity)
+                i = i + #entity
+            else
+                table.insert(out, "&amp;")
+                i = i + 1
+            end
+        elseif ch == "<" then
+            local next_ch = text:sub(i + 1, i + 1)
+            if next_ch:match("[%a/!?]") then
+                table.insert(out, "<")
+            else
+                table.insert(out, "&lt;")
+            end
+            i = i + 1
+        else
+            table.insert(out, ch)
+            i = i + 1
+        end
+    end
+    return table.concat(out)
+end
+
 local function xml_tag(block, tag)
     local value = block:match("<" .. tag .. "[^>]*>([%s%S]-)</" .. tag .. ">")
     if not value then
@@ -517,9 +548,9 @@ function AlfaFeedSync:_cleanup_pending_images()
     self._image_seq = nil
 end
 
-function AlfaFeedSync:_report(progress_cb, phase, name, done, total, fetched, failed)
+function AlfaFeedSync:_report(progress_cb, phase, name, done, total, fetched, failed, source_name)
     local _ = self
-    if progress_cb and progress_cb(phase, name, done, total, fetched, failed) == false then
+    if progress_cb and progress_cb(phase, name, done, total, fetched, failed, source_name) == false then
         error(SYNC_CANCELLED)
     end
 end
@@ -594,7 +625,8 @@ function AlfaFeedSync:fetch_source_images(source, articles, progress_cb)
                     fetched_here = fetched_here + 1
                 end
             end
-            self:_report(progress_cb, "Images", article.title or "", url_i, #urls, fetched_here, failed_here)
+            self:_report(progress_cb, "Images", article.title or "", url_i, #urls, fetched_here, failed_here,
+                source and source.name or "")
         end
         if #pending > 0 then
             local key = self:articleKey(article)
@@ -604,6 +636,36 @@ function AlfaFeedSync:fetch_source_images(source, articles, progress_cb)
         end
     end
     return counts
+end
+
+function AlfaFeedSync:fetch_kept_images(articles, progress_cb)
+    local fallback_source = { name = "", fetch_images = true }
+    local grouped = {}
+    for _, article in ipairs(articles or {}) do
+        local key = self:articleKey(article)
+        if key and not (self._pending_images and self._pending_images[key]) then
+            local source
+            for _, candidate in ipairs(self.sources) do
+                if candidate.name == article.source then
+                    source = candidate
+                    break
+                end
+            end
+            if not source or source.fetch_images ~= false then
+                local bucket = source or fallback_source
+                grouped[bucket] = grouped[bucket] or {}
+                table.insert(grouped[bucket], article)
+            end
+        end
+    end
+    local totals = { fetched = 0, failed = 0, skipped = 0 }
+    for source, list in pairs(grouped) do
+        local counts = self:fetch_source_images(source, list, progress_cb)
+        totals.fetched = totals.fetched + counts.fetched
+        totals.failed = totals.failed + counts.failed
+        totals.skipped = totals.skipped + counts.skipped
+    end
+    return totals
 end
 
 function AlfaFeedSync:fetch_raw(url, timeout_s)
@@ -958,17 +1020,19 @@ function AlfaFeedSync:sync(export_dir, progress_cb)
     for source_i, source in ipairs(self.sources) do
         if source.enabled ~= false and source.fetch then
             self:_report(progress_cb, "Fetching", source.name or source.url or "?",
-                source_i, #self.sources, images_fetched, images_failed)
+                source_i, #self.sources, images_fetched, images_failed, source.name or "")
             local ok, result, err = pcall(source.fetch)
             if ok and type(result) == "table" and err == nil then
+                local new_articles = {}
                 for _, article in ipairs(result) do
                     if self:article_matches_keywords(article, source) and self:storeArticle(article) then
                         table.insert(added_articles, article)
+                        table.insert(new_articles, article)
                     end
                 end
                 self:_note_fetch_outcome(source, #result)
                 if source.fetch_images ~= false then
-                    local counts = self:fetch_source_images(source, result, progress_cb)
+                    local counts = self:fetch_source_images(source, new_articles, progress_cb)
                     images_fetched = images_fetched + counts.fetched
                     images_failed = images_failed + counts.failed
                     images_skipped = images_skipped + counts.skipped
@@ -1023,7 +1087,7 @@ function AlfaFeedSync:export_articles(articles, export_dir, progress_cb)
     for i, article in ipairs(articles) do
         local totals = self._image_totals or {}
         self:_report(progress_cb, "Building", article.title or "", i, #articles,
-            totals.fetched or 0, totals.failed or 0)
+            totals.fetched or 0, totals.failed or 0, article.source or "")
         local path = self:epub_path(article, export_dir)
         if path and self:buildEPUB({ article }, path) then
             exported = exported + 1
@@ -1124,12 +1188,15 @@ function AlfaFeedSync:buildEPUB(articles, output_path)
                     html = html .. '<p class="date">' .. xml_escape(article.published_at) .. '</p>'
                 end
                 if flags.show_description ~= false and article.summary and article.summary ~= ""
-                    and article.summary ~= article.content_html then
+                    and article.summary ~= article.content_html
+                    and not article.summary:find("<[%a/!?]") then
                     html = html .. '<p>' .. xml_escape(article.summary) .. '</p>'
                 end
                 local body_html = article.content_html or ""
                 if flags.content_mode == "plain" then
                     body_html = "<p>" .. xml_escape(body_html:gsub("<[^>]*>", " "):gsub("%s+", " ")) .. "</p>"
+                else
+                    body_html = escape_stray_markup(body_html)
                 end
                 html = html .. self:_localize_html(body_html, by_url) .. '</body></html>'
                 writer:addFileFromMemory("OEBPS/c" .. i .. ".xhtml", html)
