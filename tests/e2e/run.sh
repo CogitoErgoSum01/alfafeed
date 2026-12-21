@@ -70,6 +70,11 @@ EOF
             echo "FAIL [pagination_footer] result assertions"
             return 1
         fi
+    elif [ "$scenario" = "summary_ok" ]; then
+        if ! grep -qx "driver_ok=true" "$home_dir/result.txt" || ! grep -qx "summary_found=true" "$home_dir/result.txt" || ! grep -qx "ok_found=true" "$home_dir/result.txt" || ! grep -qx "summary_closed=true" "$home_dir/result.txt" || ! grep -qx "backdrops_left=0" "$home_dir/result.txt"; then
+            echo "FAIL [summary_ok] result assertions"
+            return 1
+        fi
     elif [ "$scenario" = "filter_scroll" ]; then
         if ! grep -qx "driver_ok=true" "$home_dir/result.txt" || ! grep -qx "picker_found=true" "$home_dir/result.txt" || ! grep -qx "header_found=true" "$home_dir/result.txt" || ! grep -qx "search_found=true" "$home_dir/result.txt" || ! grep -qx "back_found=true" "$home_dir/result.txt" || ! grep -qx "page1_first=true" "$home_dir/result.txt" || ! grep -qx "page1_sixth_absent=true" "$home_dir/result.txt" || ! grep -qx "page2_sixth=true" "$home_dir/result.txt" || ! grep -qx "page1_back=true" "$home_dir/result.txt" || ! grep -qx "dialog_count=1" "$home_dir/result.txt"; then
             echo "FAIL [filter_scroll] result assertions"
@@ -81,7 +86,7 @@ EOF
 }
 
 OVERALL=0
-for scenario in ${ALFAFEED_E2E_SCENARIOS:-kept complete form_keyboard pagination_footer filter_scroll}; do
+for scenario in ${ALFAFEED_E2E_SCENARIOS:-kept complete form_keyboard pagination_footer filter_scroll summary_ok}; do
     run_mode "$scenario" || OVERALL=1
 done
 exit $OVERALL
