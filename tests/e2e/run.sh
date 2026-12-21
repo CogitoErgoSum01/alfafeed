@@ -60,16 +60,28 @@ EOF
 
     echo "== scenario: $scenario =="
     cat "$home_dir/result.txt"
-    if [ "$scenario" != "form_keyboard" ]; then
+    if [ "$scenario" = "form_keyboard" ]; then
+        if ! grep -qx "driver_ok=true" "$home_dir/result.txt" || ! grep -qx "dialog_shown=true" "$home_dir/result.txt" || ! grep -qx "dialog_saved=true" "$home_dir/result.txt" || ! grep -qx "toggle_flipped=true" "$home_dir/result.txt" || ! grep -qx "toggle_in_place=true" "$home_dir/result.txt" || ! grep -qE "^kb_h=[1-9][0-9]*$" "$home_dir/result.txt"; then
+            echo "FAIL [form_keyboard] result assertions"
+            return 1
+        fi
+    elif [ "$scenario" = "pagination_footer" ]; then
+        if ! grep -qx "driver_ok=true" "$home_dir/result.txt" || ! grep -qx "footer_at_bottom=true" "$home_dir/result.txt" || ! grep -qx "indicator_found=true" "$home_dir/result.txt"; then
+            echo "FAIL [pagination_footer] result assertions"
+            return 1
+        fi
+    elif [ "$scenario" = "filter_scroll" ]; then
+        if ! grep -qx "driver_ok=true" "$home_dir/result.txt" || ! grep -qx "picker_found=true" "$home_dir/result.txt" || ! grep -qx "header_found=true" "$home_dir/result.txt" || ! grep -qx "search_found=true" "$home_dir/result.txt" || ! grep -qx "back_found=true" "$home_dir/result.txt" || ! grep -qx "page1_first=true" "$home_dir/result.txt" || ! grep -qx "page1_sixth_absent=true" "$home_dir/result.txt" || ! grep -qx "page2_sixth=true" "$home_dir/result.txt" || ! grep -qx "page1_back=true" "$home_dir/result.txt" || ! grep -qx "dialog_count=1" "$home_dir/result.txt"; then
+            echo "FAIL [filter_scroll] result assertions"
+            return 1
+        fi
+    else
         python3 "$ROOT/tests/e2e/assert_epub.py" "$mode_dir/news" "$scenario"
-    elif ! grep -qx "driver_ok=true" "$home_dir/result.txt" || ! grep -qx "dialog_shown=true" "$home_dir/result.txt" || ! grep -qx "dialog_saved=true" "$home_dir/result.txt" || ! grep -qx "toggle_flipped=true" "$home_dir/result.txt" || ! grep -qx "toggle_in_place=true" "$home_dir/result.txt" || ! grep -qE "^kb_h=[1-9][0-9]*$" "$home_dir/result.txt"; then
-        echo "FAIL [form_keyboard] result assertions"
-        return 1
     fi
 }
 
 OVERALL=0
-for scenario in ${ALFAFEED_E2E_SCENARIOS:-kept complete form_keyboard}; do
+for scenario in ${ALFAFEED_E2E_SCENARIOS:-kept complete form_keyboard pagination_footer filter_scroll}; do
     run_mode "$scenario" || OVERALL=1
 done
 exit $OVERALL

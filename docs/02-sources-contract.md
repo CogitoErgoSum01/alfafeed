@@ -36,3 +36,5 @@ Planned, not yet implemented (no dead toggles shipped): per-feed
 refresh interval (#105), fetch full articles (#106), fetch comments
 (#107), HTTP auth/custom headers/proxy (#108), post-processing
 command (#109), display order and HTTP/2 preference (#110).
+
+The filter dialog has a Source folders row; tapping it opens a picker modal (5 entries per page with Prev/Next, search filter, Back) listing sources, and selecting an entry applies the filter and closes both modals.
