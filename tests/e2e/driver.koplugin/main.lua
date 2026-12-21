@@ -57,7 +57,7 @@ function E2EDriver:runScenario()
     end
     local ok, err = pcall(function()
         local config = dofile(self.path .. "/e2e_config.lua")
-        if config.scenario == "form_keyboard" or config.scenario == "pagination_footer" or config.scenario == "filter_scroll" or config.scenario == "picker_wait" then
+        if config.scenario == "form_keyboard" or config.scenario == "pagination_footer" or config.scenario == "filter_scroll" or config.scenario == "picker_wait" or config.scenario == "summary_ok" then
             local okf, errf = pcall(function()
                 if config.scenario == "form_keyboard" then
                     self:runFormKeyboardScenario(config, lines, finish)
@@ -65,6 +65,8 @@ function E2EDriver:runScenario()
                     self:runPaginationFooterScenario(config, lines, finish)
                 elseif config.scenario == "picker_wait" then
                     self:runPickerWaitScenario(config, lines)
+                elseif config.scenario == "summary_ok" then
+                    self:runSummaryOkScenario(config, lines, finish)
                 else
                     self:runFilterScrollScenario(config, lines, finish)
                 end
@@ -844,6 +846,119 @@ function E2EDriver:runPickerWaitScenario(config, lines)
             header.onTap()
         end
         self:writeResult({ "picker_wait_ready=true", "header_found=" .. tostring(header ~= nil) })
+    end)
+end
+
+function E2EDriver:runSummaryOkScenario(config, lines, finish)
+    local UIManager = require("ui/uimanager")
+    local Geom = require("ui/geometry")
+    local main_chunk = assert(loadfile(self.path .. "/../alfafeed.koplugin/main.lua"))
+    local AlfaFeed = main_chunk()
+    local inst = setmetatable({}, { __index = AlfaFeed })
+    inst.path = self.path .. "/../alfafeed.koplugin"
+    inst.ui = self.ui
+    inst.news_dir = config.news_dir
+    inst.view_mode = "list"
+    inst.active_filter = nil
+    inst.nav_stack = {}
+    inst.screen_widget = nil
+    inst.eoa_dialog = nil
+    inst.refresh = function() end
+    inst.saveSettings = function() end
+    inst.loadSyncPlugin = function()
+        return {
+            sync = function(_, _, progress)
+                progress("Fetching", "feed", 0, 0, 0, 0, "")
+                return {
+                    added = 3, total = 10, exported = 3,
+                    images_fetched = 0, images_failed = 0, images_skipped = 0, failed = 0,
+                }
+            end,
+        }
+    end
+    inst:syncNow()
+    UIManager:scheduleIn(2, function()
+        local ok, err = pcall(function()
+            local function find_ok_button(root)
+                local found = nil
+                local seen = {}
+                local function walk(node)
+                    if type(node) ~= "table" or seen[node] or found then
+                        return
+                    end
+                    seen[node] = true
+                    if node.text == "Ok" and node.dimen and node.dimen.w and node.dimen.w > 0 then
+                        found = node
+                        return
+                    end
+                    for _, child in pairs(node) do
+                        if type(child) == "table" then
+                            walk(child)
+                        end
+                    end
+                end
+                walk(root)
+                return found
+            end
+            local function find_summary()
+                for idx_ = #UIManager._window_stack, 1, -1 do
+                    local w = UIManager._window_stack[idx_].widget or UIManager._window_stack[idx_]
+                    local btn = w and find_ok_button(w)
+                    if btn then
+                        return w, btn
+                    end
+                end
+                return nil, nil
+            end
+            local function count_backdrops()
+                local n = 0
+                for idx_ = 1, #UIManager._window_stack do
+                    local w = UIManager._window_stack[idx_].widget or UIManager._window_stack[idx_]
+                    if w and w._modal_dialog then
+                        n = n + 1
+                    end
+                end
+                return n
+            end
+            local dialog, button = find_summary()
+            table.insert(lines, "summary_found=" .. tostring(dialog ~= nil))
+            table.insert(lines, "ok_found=" .. tostring(button ~= nil))
+            if not button then
+                error("summary Ok button not found")
+            end
+            for idx_ = #UIManager._window_stack, 1, -1 do
+                local w = UIManager._window_stack[idx_].widget or UIManager._window_stack[idx_]
+                if w == dialog then
+                    break
+                end
+                if w then
+                    UIManager:close(w)
+                end
+            end
+            local bx = button.dimen.x + button.dimen.w / 2
+            local by = button.dimen.y + button.dimen.h / 2
+            table.insert(lines, "ok_pos=" .. tostring(bx) .. "," .. tostring(by))
+            local Event = require("ui/event")
+            local ok_tap, err_tap = xpcall(function()
+                UIManager:sendEvent(Event:new("Gesture", { ges = "tap", pos = Geom:new{ x = bx, y = by } }))
+            end, debug.traceback)
+            table.insert(lines, "ok_tap_err=" .. tostring(ok_tap and "nil" or err_tap))
+            UIManager:scheduleIn(1, function()
+                local ok2, err2 = pcall(function()
+                    local closed_dialog = find_summary()
+                    table.insert(lines, "summary_closed=" .. tostring(closed_dialog == nil))
+                    table.insert(lines, "backdrops_left=" .. tostring(count_backdrops()))
+                    local screenshot_path = os.getenv("ALFAFEED_SCREENSHOT")
+                    if screenshot_path then
+                        require("device").screen:shot(screenshot_path)
+                    end
+                end)
+                finish(ok2, err2)
+            end)
+        end)
+        if not ok then
+            finish(ok, err)
+        end
     end)
 end
 
