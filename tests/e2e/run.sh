@@ -60,10 +60,16 @@ EOF
 
     echo "== scenario: $scenario =="
     cat "$home_dir/result.txt"
-    python3 "$ROOT/tests/e2e/assert_epub.py" "$mode_dir/news" "$scenario"
+    if [ "$scenario" != "form_keyboard" ]; then
+        python3 "$ROOT/tests/e2e/assert_epub.py" "$mode_dir/news" "$scenario"
+    elif ! grep -qx "driver_ok=true" "$home_dir/result.txt" || ! grep -qx "dialog_shown=true" "$home_dir/result.txt" || ! grep -qx "dialog_saved=true" "$home_dir/result.txt" || ! grep -qx "toggle_flipped=true" "$home_dir/result.txt" || ! grep -qx "toggle_in_place=true" "$home_dir/result.txt" || ! grep -qE "^kb_h=[1-9][0-9]*$" "$home_dir/result.txt"; then
+        echo "FAIL [form_keyboard] result assertions"
+        return 1
+    fi
 }
 
 OVERALL=0
-run_mode kept || OVERALL=1
-run_mode complete || OVERALL=1
+for scenario in ${ALFAFEED_E2E_SCENARIOS:-kept complete form_keyboard}; do
+    run_mode "$scenario" || OVERALL=1
+done
 exit $OVERALL
