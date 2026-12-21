@@ -35,6 +35,7 @@ local util = require("util")
 local _ = require("gettext")
 local Screen = Device.screen
 local T = require("ffi/util").template
+local show_modal
 
 local SETTINGS_FILE_NAME = "alfafeed.lua"
 local CATEGORIES_FILE_NAME = "alfafeed_categories.lua"
@@ -352,8 +353,39 @@ function Row:onHold(_, ges)
     end
 end
 
+local function fileIcon(icon_name, w, h, base_path)
+    if icon_name == "refresh" then
+        local path = base_path and (base_path .. "/icons/refresh.svg")
+        local widget = path and makeImage(path, w, h)
+        if widget then
+            return widget
+        end
+        return IconWidget:new{ icon = "cre.render.reload", width = w, height = h, alpha = true }
+    end
+    return IconWidget:new{ icon = icon_name, width = w, height = h, alpha = true }
+end
+
 local function iconBtn(icon, cb, parent)
     local btn_size = Size.item.height_default
+    if icon == "refresh" then
+        local base_path = parent and (parent.path or (parent.show_parent and parent.show_parent.path))
+        if not base_path then
+            base_path = DataStorage:getDataDir() .. "/plugins/alfafeed.koplugin"
+        end
+        local dimen = Geom:new{ w = btn_size, h = btn_size }
+        local widget = InputContainer:new{
+            dimen = dimen,
+            ges_events = { Tap = { GestureRange:new{ ges = "tap", range = dimen } } },
+            fileIcon(icon, btn_size, btn_size, base_path),
+        }
+        widget.onTap = function()
+            if cb then
+                cb()
+            end
+            return true
+        end
+        return widget
+    end
     return IconButton:new{ icon = icon, width = btn_size, height = btn_size, callback = cb, show_parent = parent }
 end
 
@@ -475,6 +507,7 @@ function NewsScreen:build()
     local sw, sh = Screen:getWidth(), Screen:getHeight()
     local pad = Size.padding.large
     local btn_size = Size.item.height_default
+    local TopContainer = require("ui/widget/container/topcontainer")
 
     local nav_bar, nav_close, nav_widgets = buildNavBar({
         width = sw,
@@ -484,7 +517,7 @@ function NewsScreen:build()
             { logo = self.logo_path, icon = "home", callback = function() if self.on_home then self.on_home() end end },
         },
         right = self.navbar_right or {
-            { icon = "cre.render.reload", callback = function() if self.on_sync then self.on_sync() end end },
+            { icon = "refresh", callback = function() if self.on_sync then self.on_sync() end end },
             { icon = "appbar.search", callback = function() if self.on_search then self.on_search() end end },
             { icon = "appbar.menu", callback = function() if self.on_filter then self.on_filter() end end },
             { icon = "appbar.settings", callback = function() if self.on_settings then self.on_settings() end end },
@@ -557,7 +590,10 @@ function NewsScreen:build()
         VerticalGroup:new{
             top_bar,
             sep,
-            VerticalGroup:new(rows),
+            TopContainer:new{
+                dimen = Geom:new{ w = sw, h = list_h },
+                VerticalGroup:new(rows),
+            },
             footer,
         }
     }
@@ -974,7 +1010,7 @@ function AlfaFeed:syncNow()
                 dimen = Geom:new{ w = Screen:getWidth(), h = Screen:getHeight() },
                 frame,
             }
-            UIManager:show(dialog)
+            show_modal(dialog)
         end
         Trapper:wrap(function()
             local co = coroutine.running()
@@ -1113,7 +1149,7 @@ function AlfaFeed:syncNow()
                 end
                 return not cancel_requested
             end
-            UIManager:show(centered)
+            show_modal(centered)
             UIManager:forceRePaint()
             local ok, result = pcall(function()
                 return plugin:sync(self.news_dir, progress)
@@ -1218,7 +1254,7 @@ function SettingsRow:init()
         VerticalGroup:new{
             HorizontalGroup:new{
                 align = "center",
-                IconWidget:new{ icon = self.icon, width = icon_size, height = icon_size, alpha = true },
+                fileIcon(self.icon, icon_size, icon_size, self.show_parent and self.show_parent.path),
                 HorizontalSpan:new{ width = Size.padding.large },
                 LeftContainer:new{
                     dimen = Geom:new{ w = text_w, h = self.height },
@@ -1385,7 +1421,7 @@ function AlfaFeed:showStorage()
             end,
         },
         {
-            icon = "cre.render.reload",
+            icon = "refresh",
             title = _("Clean cache"),
             callback = function() self:confirmCleanCache(sync_plugin) end,
         },
@@ -1435,7 +1471,7 @@ function AlfaFeed:confirmCleanCache(sync_plugin)
             },
         },
     }
-    UIManager:show(dialog)
+    show_modal(dialog)
 end
 
 function AlfaFeed:showFeedManager()
@@ -1702,6 +1738,60 @@ function FeedFormScreen:build()
 end
 
 
+show_modal = function(dialog)
+    if Screen.getSize == nil then
+        UIManager:show(dialog)
+        return dialog
+    end
+    local backdrop = InputContainer:new{
+        dimen = Geom:new{ x = 0, y = 0, w = Screen:getWidth(), h = Screen:getHeight() },
+        covers_fullscreen = true,
+    }
+    backdrop._modal_dialog = dialog
+    backdrop.ges_events = {
+        Tap = {
+            GestureRange:new{
+                ges = "tap",
+                range = Geom:new{ x = 0, y = 0, w = Screen:getWidth(), h = Screen:getHeight() },
+            },
+        },
+    }
+    backdrop.onTap = function()
+        return true
+    end
+    backdrop.paintTo = function(self, bb, x, y)
+        local stack = UIManager._window_stack or {}
+        local present = false
+        for i = #stack, 1, -1 do
+            local widget = stack[i].widget or stack[i]
+            if widget == self._modal_dialog then
+                present = true
+                break
+            end
+            if widget == self then
+                break
+            end
+        end
+        if not present then
+            if not self._closing then
+                self._closing = true
+                UIManager:nextTick(function()
+                    UIManager:close(self)
+                end)
+            end
+            return
+        end
+        bb:fill(Blitbuffer.COLOR_WHITE)
+        bb:hatchRect(0, 0, bb:getWidth(), bb:getHeight(), math.max(1, Screen:scaleBySize(2)), Blitbuffer.COLOR_BLACK, 0.4)
+    end
+    UIManager:show(backdrop)
+    UIManager:show(dialog)
+    UIManager:setDirty(backdrop, function()
+        return "full"
+    end)
+    return dialog
+end
+
 function AlfaFeed:openSourceEditor(sync_plugin, source)
     local ButtonDialog = require("ui/widget/buttondialog")
     local is_new = source == nil
@@ -1783,7 +1873,7 @@ function AlfaFeed:openSourceEditor(sync_plugin, source)
                 },
             },
         }
-        UIManager:show(list_dialog)
+        show_modal(list_dialog)
         list_dialog:onShowKeyboard()
     end
     local function cycleValue(current, values)
@@ -1835,7 +1925,7 @@ function AlfaFeed:openSourceEditor(sync_plugin, source)
                 },
             },
         }
-        UIManager:show(dialog)
+        show_modal(dialog)
     end
     showAdvancedMore = function()
         dialog = ButtonDialog:new{
@@ -1878,7 +1968,7 @@ function AlfaFeed:openSourceEditor(sync_plugin, source)
                 },
             },
         }
-        UIManager:show(dialog)
+        show_modal(dialog)
     end
     local persisted_url = source_url
     persist = function()
@@ -2020,7 +2110,7 @@ function AlfaFeed:openSourceEditor(sync_plugin, source)
                 },
             },
         }
-        UIManager:show(dialog)
+        show_modal(dialog)
         dialog:onShowKeyboard()
     end
     form = FeedFormScreen:new{
@@ -2136,49 +2226,562 @@ function AlfaFeed:openSearch()
             },
         },
     }
-    UIManager:show(dialog)
+    show_modal(dialog)
     dialog:onShowKeyboard()
 end
 
 function AlfaFeed:openViewFilterDialog()
-    local ButtonDialog = require("ui/widget/buttondialog")
+    local stack = UIManager._window_stack or {}
+    for idx_ = #stack, 1, -1 do
+        local widget = stack[idx_].widget or stack[idx_]
+        if widget and widget._alfafeed_filter_dialog then
+            self._filter_dialog = widget
+            return
+        end
+    end
+    if self._filter_dialog then
+        return
+    end
     local dialog
+    local picker_dialog
+    local frame_content
+    local scroll_container
+    local saved_scroll_y = 0
+    local rebuild_scroll
+    local function close_modal_backdrop(modal_dialog)
+        local modal_stack = UIManager._window_stack or {}
+        for idx_ = #modal_stack, 1, -1 do
+            local widget = modal_stack[idx_].widget or modal_stack[idx_]
+            if widget and widget._modal_dialog == modal_dialog then
+                UIManager:close(widget)
+                return
+            end
+        end
+    end
+    local function close_filter_dialog()
+        if dialog then
+            UIManager:close(dialog)
+            close_modal_backdrop(dialog)
+        end
+        if self._filter_dialog == dialog then
+            self._filter_dialog = nil
+        end
+    end
     local function apply()
-        if dialog then UIManager:close(dialog) end
+        close_filter_dialog()
         self:saveSettings()
         self:refresh()
     end
-    local buttons = {
-        {
-            { text = (self.view_mode == "folders" and "✓ " or "") .. _("Folders"), callback = function() self.view_mode = "folders"; apply() end },
-            { text = (self.view_mode == "list" and "✓ " or "") .. _("List (all files)"), callback = function() self.view_mode = "list"; apply() end },
-            { text = (self.view_mode == "blog" and "✓ " or "") .. _("Blog cards"), callback = function() self.view_mode = "blog"; apply() end },
-        },
-        {
-            { text = _("Clear filter"), callback = function() self.active_filter = nil; apply() end },
-        },
-    }
-    local cats = self:availableCategories()
-    if #cats > 0 then
-        table.insert(buttons, {{ text = _("— FreshRSS categories —"), enabled = false, callback = function() end }})
-        for idx_, c in ipairs(cats) do
-            local label = ((self.active_filter and self.active_filter.kind == "category" and self.active_filter.value == c) and "✓ " or "") .. c
-            table.insert(buttons, {{ text = label, callback = function() self.active_filter = { kind="category", value=c }; apply() end }})
+    local icon_size = Screen:scaleBySize(44)
+    local screen_w, screen_h = Screen:getWidth(), Screen:getHeight()
+    local dialog_w = math.floor(math.min(screen_w, screen_h) * 0.9)
+    local frame_padding = Size.padding.large
+    local frame_border = Size.border.window or 2
+    local row_w = dialog_w - 2 * frame_padding - 2 * frame_border
+    local row_h = Size.item.height_large
+    local sub_indent = icon_size + Size.padding.default
+    local content_w = row_w - (ScrollableContainer.getScrollbarWidth and ScrollableContainer:getScrollbarWidth() or 0)
+    local sep_h = Screen:scaleBySize(2)
+    local buttontable_pad = Size.padding.buttontable or Size.padding.default
+    local overhead_h = sep_h + 2 * frame_padding + 2 * frame_border + 2 * (Size.padding.default + Size.margin.default) + Screen:scaleBySize(2) + 2 * buttontable_pad + Screen:scaleBySize(24)
+    local max_scroll_h = math.max(row_h * 2, screen_h - row_h - overhead_h)
+        local function option_row(icon_name, label, on_tap, separator, width, indent)
+            local dimen = Geom:new{ w = width or content_w, h = row_h }
+            local left_children = {}
+            if indent and indent > 0 then
+                table.insert(left_children, HorizontalSpan:new{ width = indent })
+            end
+            if icon_name then
+                table.insert(left_children, fileIcon(icon_name, icon_size, icon_size, self.path))
+                table.insert(left_children, HorizontalSpan:new{ width = Size.padding.default })
+            end
+            local label_avail = (width or content_w) - (indent or 0) - (icon_name and (icon_size + Size.padding.default) or 0) - Size.padding.large
+            table.insert(left_children, TextWidget:new{ text = label, face = Font:getFace("cfont", 22), max_width = math.max(label_avail, Screen:scaleBySize(48)) })
+            local row = InputContainer:new{
+                dimen = dimen,
+                ges_events = { Tap = { GestureRange:new{ ges = "tap", range = dimen } } },
+                HorizontalGroup:new{
+                    align = "center",
+                    LeftContainer:new{
+                        dimen = Geom:new{ w = width or content_w, h = row_h },
+                        HorizontalGroup:new{ align = "center", unpack(left_children) },
+                    },
+                },
+            }
+            row.onTap = function()
+                on_tap()
+                return true
+            end
+            row.separator = separator
+            return row
         end
-    end
-    local sources = self:listSources()
-    if #sources > 0 then
-        table.insert(buttons, {{ text = _("— Source folders —"), enabled = false, callback = function() end }})
-        for i, src in ipairs(sources) do
-            if i > 30 then break end
-            local label = ((self.active_filter and self.active_filter.kind == "source" and self.active_filter.value == src.name) and "✓ " or "") .. src.name
-            table.insert(buttons, {{ text = label, callback = function() self.active_filter = { kind="source", value=src.name }; apply() end }})
+        local function view_badge(label, icon_name, mode)
+            local selected = self.view_mode == mode
+            local badge_h = math.max(Screen:scaleBySize(36), math.floor(row_h * 0.52))
+            local badge_w = math.floor((content_w - 2 * Size.padding.large) / 3)
+            local dimen = Geom:new{ w = badge_w, h = badge_h }
+            local badge = InputContainer:new{
+                dimen = dimen,
+                ges_events = { Tap = { GestureRange:new{ ges = "tap", range = dimen } } },
+                FrameContainer:new{
+                    dimen = dimen,
+                    radius = math.floor(badge_h / 2) - 1,
+                    bordersize = 2,
+                    background = selected and Blitbuffer.COLOR_LIGHT_GRAY or Blitbuffer.COLOR_WHITE,
+                    color = Blitbuffer.COLOR_DARK_GRAY,
+                    padding = 0,
+                    CenterContainer:new{
+                        dimen = dimen,
+                        HorizontalGroup:new{
+                            align = "center",
+                            IconWidget:new{ icon = icon_name, width = icon_size, height = icon_size, alpha = true },
+                            HorizontalSpan:new{ width = Size.padding.small },
+                            TextWidget:new{ text = label, face = Font:getFace("cfont", 20) },
+                        },
+                    },
+                },
+            }
+            badge.onTap = function()
+                self.view_mode = mode
+                self:saveSettings()
+                rebuild_scroll()
+                return true
+            end
+            return badge
         end
+        local function make_badge_row()
+            return HorizontalGroup:new{
+                align = "center",
+                view_badge(_("Folders"), "appbar.filebrowser", "folders"),
+                HorizontalSpan:new{ width = Size.padding.large },
+                view_badge(_("List"), "align.justify", "list"),
+                HorizontalSpan:new{ width = Size.padding.large },
+                view_badge(_("Blog cards"), "book.opened", "blog"),
+            }
+        end
+        local clear_label_w = TextWidget:new{ text = _("Defaults"), face = Font:getFace("cfont", 22) }:getSize().w
+        local clear_w = icon_size + Size.padding.default + clear_label_w + 2 * Size.padding.large
+        local close_dimen = Geom:new{ w = Screen:scaleBySize(96), h = row_h }
+        local close_btn = InputContainer:new{
+            dimen = close_dimen,
+            ges_events = { Tap = { GestureRange:new{ ges = "tap", range = close_dimen } } },
+            CenterContainer:new{
+                dimen = close_dimen,
+                IconWidget:new{ icon = "close", width = icon_size, height = icon_size, alpha = true },
+            },
+        }
+        close_btn.onTap = function()
+            close_filter_dialog()
+            self:refresh()
+            return true
+        end
+        local slot_w = math.max(clear_w, close_dimen.w)
+        local title_w = math.max(row_w - 2 * slot_w, Screen:scaleBySize(48))
+        local header_row = HorizontalGroup:new{
+            align = "center",
+            option_row("refresh", _("Defaults"), function()
+                self.active_filter = nil
+                apply()
+            end, false, slot_w),
+            CenterContainer:new{
+                dimen = Geom:new{ w = title_w, h = row_h },
+                TextWidget:new{
+                    text = _("View & filters"),
+                    face = Font:getFace("infofont"),
+                    bold = true,
+                    max_width = title_w,
+                },
+            },
+            RightContainer:new{
+                dimen = Geom:new{ w = slot_w, h = row_h },
+                close_btn,
+            },
+        }
+        local view_top_gap = VerticalSpan:new{ width = math.floor(row_h * 0.4) }
+        view_top_gap._section_line = true
+        local view_gap = VerticalSpan:new{ width = math.floor(row_h * 0.8) }
+        view_gap._section_line = true
+        local function enable_scroll(container)
+            local range = Geom:new{ x = 0, y = 0, w = screen_w, h = screen_h }
+            container.ges_events = {
+                ScrollableTouch = { GestureRange:new{ ges = "touch", range = range } },
+                ScrollableSwipe = { GestureRange:new{ ges = "swipe", range = range } },
+                ScrollableHold = { GestureRange:new{ ges = "hold", range = range } },
+                ScrollableHoldPan = { GestureRange:new{ ges = "hold_pan", range = range } },
+                ScrollableHoldRelease = { GestureRange:new{ ges = "hold_release", range = range } },
+                ScrollablePan = { GestureRange:new{ ges = "pan", range = range } },
+                ScrollablePanRelease = { GestureRange:new{ ges = "pan_release", range = range } },
+            }
+        end
+        local function open_picker(kind, title, values, row_icon, query, page)
+            local picker_stack = UIManager._window_stack or {}
+            for idx_ = #picker_stack, 1, -1 do
+                local widget = picker_stack[idx_].widget or picker_stack[idx_]
+                if widget and widget._alfafeed_picker_dialog then
+                    return
+                end
+            end
+            if picker_dialog then
+                return
+            end
+            query = query or ""
+            page = page or 1
+            local picker_page_size = 5
+            local function close_picker()
+                if picker_dialog then
+                    local closing_dialog = picker_dialog
+                    UIManager:close(picker_dialog)
+                    picker_dialog = nil
+                    close_modal_backdrop(closing_dialog)
+                end
+            end
+            local function reopen_picker(new_query, new_page)
+                close_picker()
+                open_picker(kind, title, values, row_icon, new_query, new_page)
+            end
+            local function open_search_input()
+                local input_dialog
+                input_dialog = InputDialog:new{
+                    title = _("Search"),
+                    input = query,
+                    hint = _("Type to filter"),
+                    buttons = {
+                        {
+                            {
+                                text = _("Cancel"),
+                                id = "close",
+                                callback = function()
+                                    UIManager:close(input_dialog)
+                                    close_modal_backdrop(input_dialog)
+                                end,
+                            },
+                            {
+                                text = _("Search"),
+                                is_enter_default = true,
+                                callback = function()
+                                    local new_query = input_dialog:getInputText() or ""
+                                    UIManager:close(input_dialog)
+                                    close_modal_backdrop(input_dialog)
+                                    reopen_picker(new_query, 1)
+                                end,
+                            },
+                        },
+                    },
+                }
+                show_modal(input_dialog)
+                input_dialog:onShowKeyboard()
+            end
+            local needle = query:lower()
+            local filtered = {}
+            for _, value in ipairs(values) do
+                if needle == "" or value:lower():find(needle, 1, true) then
+                    table.insert(filtered, value)
+                end
+            end
+            local total_pages = math.max(1, math.ceil(#filtered / picker_page_size))
+            page = math.max(1, math.min(page, total_pages))
+            local first_idx = (page - 1) * picker_page_size + 1
+            local last_idx = math.min(#filtered, page * picker_page_size)
+            local page_values = {}
+            for idx_ = first_idx, last_idx do
+                table.insert(page_values, filtered[idx_])
+            end
+            local children = {}
+            if #page_values == 0 then
+                table.insert(children, option_row(row_icon, _("No results"), function()
+                end, true))
+            else
+                for idx_, value in ipairs(page_values) do
+                    local af = self.active_filter
+                    local is_active = af and af.kind == kind and af.value == value
+                    local label = (is_active and "✓ " or "") .. value
+                    local row_value = value
+                    table.insert(children, option_row(row_icon, label, function()
+                        self.active_filter = { kind = kind, value = row_value }
+                        close_picker()
+                        apply()
+                    end, true))
+                    if idx_ < #page_values then
+                        table.insert(children, LineWidget:new{
+                            dimen = Geom:new{ w = content_w, h = sep_h },
+                            background = Blitbuffer.COLOR_LIGHT_GRAY,
+                        })
+                    end
+                end
+            end
+            local picker_close_size = Screen:scaleBySize(96)
+            local search_label = query ~= "" and query or _("Search")
+            local search_row = option_row("appbar.search", search_label, function()
+                open_search_input()
+            end, true)
+            local picker_footer = nil
+            if total_pages > 1 then
+                local function page_button(label, target_page)
+                    local btn_dimen = Geom:new{ w = picker_close_size, h = row_h }
+                    local btn = InputContainer:new{
+                        dimen = btn_dimen,
+                        ges_events = {
+                            Tap = {
+                                GestureRange:new{
+                                    ges = "tap",
+                                    range = btn_dimen,
+                                },
+                            },
+                        },
+                        CenterContainer:new{
+                            dimen = Geom:new{ w = picker_close_size, h = row_h },
+                            TextWidget:new{ text = label, face = Font:getFace("cfont", 20) },
+                        },
+                    }
+                    btn.onTap = function()
+                        if target_page >= 1 and target_page <= total_pages and target_page ~= page then
+                            reopen_picker(query, target_page)
+                        end
+                        return true
+                    end
+                    return btn
+                end
+                picker_footer = HorizontalGroup:new{
+                    align = "center",
+                    LeftContainer:new{
+                        dimen = Geom:new{ w = picker_close_size, h = row_h },
+                        page_button(_("Prev"), page - 1),
+                    },
+                    CenterContainer:new{
+                        dimen = Geom:new{ w = row_w - 2 * picker_close_size, h = row_h },
+                        TextWidget:new{
+                            text = page .. " / " .. total_pages,
+                            face = Font:getFace("cfont", 20),
+                            max_width = row_w - 2 * picker_close_size,
+                        },
+                    },
+                    RightContainer:new{
+                        dimen = Geom:new{ w = picker_close_size, h = row_h },
+                        page_button(_("Next"), page + 1),
+                    },
+                }
+            end
+            local picker_close_dimen = Geom:new{ w = picker_close_size, h = row_h }
+            local picker_close = InputContainer:new{
+                dimen = picker_close_dimen,
+                ges_events = {
+                    Tap = {
+                        GestureRange:new{
+                            ges = "tap",
+                            range = picker_close_dimen,
+                        },
+                    },
+                },
+                CenterContainer:new{
+                    dimen = Geom:new{ w = picker_close_size, h = row_h },
+                    IconWidget:new{ icon = "close", width = icon_size, height = icon_size, alpha = true },
+                },
+            }
+            picker_close.onTap = function()
+                close_picker()
+                return true
+            end
+            local picker_back_w = Screen:scaleBySize(128)
+            local picker_back_dimen = Geom:new{ w = picker_back_w, h = row_h }
+            local picker_back = InputContainer:new{
+                dimen = picker_back_dimen,
+                ges_events = {
+                    Tap = {
+                        GestureRange:new{
+                            ges = "tap",
+                            range = picker_back_dimen,
+                        },
+                    },
+                },
+                CenterContainer:new{
+                    dimen = Geom:new{ w = picker_back_w, h = row_h },
+                    HorizontalGroup:new{
+                        align = "center",
+                        IconWidget:new{ icon = "chevron.left", width = icon_size, height = icon_size, alpha = true },
+                        TextWidget:new{ text = _("Back"), face = Font:getFace("cfont", 20) },
+                    },
+                },
+            }
+            picker_back.onTap = function()
+                close_picker()
+                return true
+            end
+            local picker_title_w = math.max(row_w - picker_back_w - picker_close_size, Screen:scaleBySize(48))
+            local picker_header = HorizontalGroup:new{
+                align = "center",
+                picker_back,
+                CenterContainer:new{
+                    dimen = Geom:new{ w = picker_title_w, h = row_h },
+                    TextWidget:new{
+                        text = title,
+                        face = Font:getFace("infofont"),
+                        bold = true,
+                        max_width = picker_title_w,
+                    },
+                },
+                picker_close,
+            }
+            local frame_children = {
+                picker_header,
+                LineWidget:new{
+                    dimen = Geom:new{ w = row_w, h = sep_h },
+                    background = Blitbuffer.COLOR_GRAY,
+                },
+                search_row,
+                LineWidget:new{
+                    dimen = Geom:new{ w = row_w, h = sep_h },
+                    background = Blitbuffer.COLOR_GRAY,
+                },
+            }
+            for _, child in ipairs(children) do
+                table.insert(frame_children, child)
+            end
+            if picker_footer then
+                table.insert(frame_children, LineWidget:new{
+                    dimen = Geom:new{ w = row_w, h = sep_h },
+                    background = Blitbuffer.COLOR_GRAY,
+                })
+                table.insert(frame_children, picker_footer)
+            end
+            local picker_frame = FrameContainer:new{
+                padding = frame_padding,
+                bordersize = frame_border,
+                radius = Size.radius.window,
+                background = Blitbuffer.COLOR_WHITE,
+                VerticalGroup:new(frame_children),
+            }
+            picker_dialog = InputContainer:new{
+                dimen = Geom:new{ x = 0, y = 0, w = screen_w, h = screen_h },
+                ges_events = {
+                    TapClose = {
+                        GestureRange:new{
+                            ges = "tap",
+                            range = Geom:new{ x = 0, y = 0, w = screen_w, h = screen_h },
+                        },
+                    },
+                },
+                CenterContainer:new{
+                    dimen = Geom:new{ w = screen_w, h = screen_h },
+                    picker_frame,
+                },
+            }
+            picker_dialog._alfafeed_picker_dialog = true
+            picker_dialog.onTapClose = function(_, _, ges)
+                if ges and ges.pos and picker_frame.dimen and picker_frame.dimen:contains(ges.pos) then
+                    return true
+                end
+                close_picker()
+                return true
+            end
+            show_modal(picker_dialog)
+        end
+        local function build_scroll_children()
+            local badge_row = make_badge_row()
+            local scroll_rows = { view_top_gap, badge_row, view_gap }
+            local sources = self:listSources()
+            if #sources > 0 then
+                local source_names = {}
+                for _, src in ipairs(sources) do
+                    table.insert(source_names, src.name)
+                end
+                local active_src = nil
+                if self.active_filter and self.active_filter.kind == "source" then
+                    active_src = self.active_filter.value
+                end
+                local sources_label = _("Source folders") .. (active_src and (": " .. active_src) or "")
+                table.insert(scroll_rows, option_row("home", sources_label, function()
+                    open_picker("source", _("Source folders"), source_names, "book.opened")
+                end, true))
+            end
+            local children = {}
+            local content_h = 0
+            for i, r in ipairs(scroll_rows) do
+                table.insert(children, r)
+                content_h = content_h + r:getSize().h
+                if i < #scroll_rows and not r._section_line and r ~= badge_row then
+                    table.insert(children, LineWidget:new{
+                        dimen = Geom:new{ w = content_w, h = sep_h },
+                        background = Blitbuffer.COLOR_LIGHT_GRAY,
+                    })
+                    content_h = content_h + sep_h
+                end
+            end
+            return children, content_h
+        end
+        rebuild_scroll = function()
+            if scroll_container and scroll_container.getScrolledOffset then
+                local offset = scroll_container:getScrolledOffset()
+                saved_scroll_y = offset and offset.y or saved_scroll_y
+            end
+            local children, content_h = build_scroll_children()
+            scroll_container.dimen.h = math.min(content_h, max_scroll_h)
+            scroll_container[1] = VerticalGroup:new(children)
+            if frame_content and frame_content.resetLayout then
+                frame_content:resetLayout()
+            end
+            if scroll_container.reset then
+                scroll_container:reset()
+            end
+            if scroll_container.initState then
+                scroll_container:initState()
+            end
+            if saved_scroll_y > 0 and scroll_container.setScrolledOffset then
+                scroll_container:setScrolledOffset(Geom:new{ x = 0, y = saved_scroll_y })
+            end
+            if dialog then
+                dialog.dimen.w = Screen:getWidth()
+                dialog.dimen.h = Screen:getHeight()
+                local center = dialog[1]
+                if center and center.dimen then
+                    center.dimen.w = dialog.dimen.w
+                    center.dimen.h = dialog.dimen.h
+                end
+                UIManager:setDirty(dialog, function()
+                    return "full", dialog.dimen
+                end)
+            end
+        end
+        local initial_children, initial_content_h = build_scroll_children()
+        scroll_container = ScrollableContainer:new{
+            dimen = Geom:new{ w = row_w, h = math.min(initial_content_h, max_scroll_h) },
+            VerticalGroup:new(initial_children),
+        }
+        enable_scroll(scroll_container)
+        frame_content = VerticalGroup:new{
+            header_row,
+            LineWidget:new{
+                dimen = Geom:new{ w = row_w, h = sep_h },
+                background = Blitbuffer.COLOR_GRAY,
+            },
+            scroll_container,
+        }
+        local frame = FrameContainer:new{
+            padding = frame_padding,
+            bordersize = frame_border,
+            radius = Size.radius.window,
+            background = Blitbuffer.COLOR_WHITE,
+            frame_content,
+        }
+        dialog = InputContainer:new{
+            dimen = Geom:new{ x = 0, y = 0, w = screen_w, h = screen_h },
+            ges_events = { TapClose = { GestureRange:new{ ges = "tap", range = Geom:new{ x = 0, y = 0, w = screen_w, h = screen_h } } } },
+            CenterContainer:new{
+                dimen = Geom:new{ w = screen_w, h = screen_h },
+                frame,
+            },
+        }
+        self._filter_dialog = dialog
+        dialog._alfafeed_filter_dialog = true
+        dialog.onTapClose = function(_, _, ges)
+        if ges and ges.pos and frame.dimen and frame.dimen:contains(ges.pos) then
+            return true
+        end
+        close_filter_dialog()
+        self:refresh()
+            return true
+        end
+        show_modal(dialog)
     end
-    table.insert(buttons, {{ text = _("Close"), callback = function() UIManager:close(dialog) end }})
-    dialog = ButtonDialog:new{ title = T(_("View & filters · %1"), self.view_mode), buttons = buttons }
-    UIManager:show(dialog)
-end
 
 function AlfaFeed:isNewsEpub(path)
     if not path then return false end
@@ -2291,7 +2894,7 @@ function AlfaFeed:showEndOfArticleDialog(current, prev_path, next_path)
         },
     }
     self.eoa_dialog = dialog
-    UIManager:show(dialog)
+    show_modal(dialog)
     return dialog
 end
 
@@ -2341,13 +2944,13 @@ function AlfaFeed:showArticleActions(path, title)
             { { text = _("Cancel"), callback = function() UIManager:close(dialog) end } },
         },
     }
-    UIManager:show(dialog)
+    show_modal(dialog)
     return true
 end
 
 function AlfaFeed:confirmDelete(path)
     local ConfirmBox = require("ui/widget/confirmbox")
-    UIManager:show(ConfirmBox:new{
+    show_modal(ConfirmBox:new{
         text = T(_("Delete this article?\n\n%1"), BD.filename(basename(path))),
         ok_text = _("Delete"),
         ok_callback = function()

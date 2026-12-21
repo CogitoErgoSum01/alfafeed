@@ -98,6 +98,12 @@ local function widget_module()
     function M:getText() return self.text or self.input or "" end
     function M:resetLayout() end
     function M:setText(t) self.text = t end
+    function M:addWidget(widget)
+        if not self._added_widgets then
+            self._added_widgets = {}
+        end
+        table.insert(self._added_widgets, widget)
+    end
     function M:warn() end
     function M:err() end
     function M:info() end
@@ -568,7 +574,7 @@ check("nav73 home navbar declares home set with logo left and sync/search/view/s
     local scr = inst.screen_widget
     expect(scr.nav_widgets ~= nil, "home navbar widgets not recorded")
     expect(scr.nav_widgets.left[1] ~= nil and scr.nav_widgets.left[1].onTap ~= nil, "home left is not the logo tap widget")
-    expect(scr.nav_widgets.right[1].icon == "cre.render.reload", "home right[1] not sync icon")
+    expect(scr.nav_widgets.right[1][1] ~= nil and scr.nav_widgets.right[1][1].file ~= nil and scr.nav_widgets.right[1][1].file:match("icons/refresh%.svg$"), "home right[1] not sync icon")
     expect(scr.nav_widgets.right[2].icon == "appbar.search", "home right[2] not search")
     expect(scr.nav_widgets.right[3].icon == "appbar.menu", "home right[3] not view mode")
     expect(scr.nav_widgets.right[4].icon == "appbar.settings", "home right[4] not settings")
@@ -836,6 +842,144 @@ check("form toggle flips in place without rebuild and persists", function()
     local stored = sync.source_overrides["https://x/typed-toggle"]
     expect(stored ~= nil, "source not stored after save")
     expect(stored.enabled == (not initial_enabled), "toggled enabled state not persisted")
+    return true
+end)
+
+check("filter dialog picker opens on section tap", function()
+    UIManager:reset()
+    write_test_opml()
+    local inst = new_instance(bfile)
+    inst.path = script_dir .. "/.."
+    local sync = inst:loadSyncPlugin()
+    inst._display_sync_plugin = sync
+    inst.saveSettings = function() end
+    inst.refresh = function() end
+    inst.listSources = function()
+        local sources = {}
+        for i = 1, 12 do
+            table.insert(sources, { name = "src" .. i })
+        end
+        return sources
+    end
+    local function find_row(root, label)
+        local seen = {}
+        local function subtree_has_text(node, seen2)
+            if type(node) ~= "table" or seen2[node] then
+                return false
+            end
+            seen2[node] = true
+            if node.text == label then
+                return true
+            end
+            for _, child in pairs(node) do
+                if type(child) == "table" and subtree_has_text(child, seen2) then
+                    return true
+                end
+            end
+            return false
+        end
+        local function walk(node)
+            if type(node) ~= "table" or seen[node] then
+                return nil
+            end
+            seen[node] = true
+            if type(node.onTap) == "function" and subtree_has_text(node, {}) then
+                return node
+            end
+            for _, child in pairs(node) do
+                if type(child) == "table" then
+                    local found = walk(child)
+                    if found then
+                        return found
+                    end
+                end
+            end
+            return nil
+        end
+        return walk(root)
+    end
+    inst:openViewFilterDialog()
+    UIManager:flush()
+    local dialog = UIManager:getTopmostVisibleWidget()
+    expect(dialog ~= nil, "filter dialog not shown")
+    expect(find_row(dialog, "src1") == nil, "source row visible in filter dialog")
+    local header = find_row(dialog, "Source folders")
+    expect(header ~= nil, "source folders row missing")
+    find_row(dialog, "Folders").onTap()
+    UIManager:flush()
+    local after_badge = UIManager:getTopmostVisibleWidget()
+    expect(after_badge == dialog, "filter dialog closed on view mode tap")
+    expect(inst.view_mode == "folders", "view mode not changed by badge tap")
+    header = find_row(dialog, "Source folders")
+    header.onTap()
+    UIManager:flush()
+    local picker = UIManager:getTopmostVisibleWidget()
+    expect(picker ~= nil and picker ~= dialog, "picker modal not opened on section tap")
+    expect(find_row(picker, "src1") ~= nil, "source row missing in picker")
+    expect(find_row(picker, "Search") ~= nil, "search row missing in picker")
+    local back = find_row(picker, "Back")
+    expect(back ~= nil, "back button missing in picker")
+    back.onTap()
+    UIManager:flush()
+    expect(UIManager:getTopmostVisibleWidget() == dialog, "back did not return to filter dialog")
+    header = find_row(dialog, "Source folders")
+    header.onTap()
+    UIManager:flush()
+    picker = UIManager:getTopmostVisibleWidget()
+    expect(picker ~= nil and picker ~= dialog, "picker not reopened after back")
+    local dialog_count = 0
+    local function stack_has_text(node, seen2)
+        if type(node) ~= "table" or seen2[node] then
+            return false
+        end
+        seen2[node] = true
+        if node.text == "View & filters" then
+            return true
+        end
+        for _, child in pairs(node) do
+            if type(child) == "table" and stack_has_text(child, seen2) then
+                return true
+            end
+        end
+        return false
+    end
+    for _, entry in ipairs(UIManager._window_stack) do
+        local widget = entry.widget or entry
+        if stack_has_text(widget, {}) then
+            dialog_count = dialog_count + 1
+        end
+    end
+    expect(dialog_count == 1, "filter dialog duplicated on stack")
+    inst:openViewFilterDialog()
+    UIManager:flush()
+    expect(UIManager:getTopmostVisibleWidget() == picker, "filter dialog duplicated on re-entry")
+    local inst2 = new_instance(bfile)
+    inst2:openViewFilterDialog()
+    UIManager:flush()
+    expect(UIManager:getTopmostVisibleWidget() == picker, "filter dialog duplicated from second instance")
+    find_row(picker, "src1").onTap()
+    UIManager:flush()
+    expect(inst.active_filter ~= nil and inst.active_filter.kind == "source" and inst.active_filter.value == "src1", "source filter not applied")
+    expect(UIManager:getTopmostVisibleWidget() ~= picker, "picker still open after select")
+    inst:openViewFilterDialog()
+    UIManager:flush()
+    local dialog2 = UIManager:getTopmostVisibleWidget()
+    expect(dialog2 ~= nil and dialog2 ~= dialog, "filter dialog not reopened after apply")
+    find_row(dialog2, "Source folders: src1").onTap()
+    UIManager:flush()
+    local src_picker = UIManager:getTopmostVisibleWidget()
+    expect(src_picker ~= nil and src_picker ~= dialog2, "sources picker not opened")
+    expect(find_row(src_picker, "✓ src1") ~= nil, "page 1 active source missing")
+    expect(find_row(src_picker, "src6") == nil, "page 1 shows sixth source")
+    find_row(src_picker, "Next").onTap()
+    UIManager:flush()
+    local page2_picker = UIManager:getTopmostVisibleWidget()
+    expect(find_row(page2_picker, "src6") ~= nil, "page 2 sixth source missing")
+    expect(find_row(page2_picker, "✓ src1") == nil, "page 2 shows first source")
+    find_row(page2_picker, "Prev").onTap()
+    UIManager:flush()
+    local page1_picker = UIManager:getTopmostVisibleWidget()
+    expect(find_row(page1_picker, "✓ src1") ~= nil, "prev did not return to page 1")
     return true
 end)
 
@@ -1296,7 +1440,7 @@ check("empty list view builds footer and No items state", function()
     local screen = inst.screen_widget
     expect(screen ~= nil, "screen missing for empty list view")
     local rows_group = screen[1][1][3]
-    expect(rows_group[1][1].text == "No items", "empty list view has no No items text")
+    expect(rows_group[1][1][1].text == "No items", "empty list view has no No items text")
     local footer_group = screen[1][1][4][1]
     expect(footer_group[1].icon == "chevron.left", "empty list view footer left chevron missing")
     expect(footer_group[5].icon == "chevron.right", "empty list view footer right chevron missing")
@@ -1312,7 +1456,7 @@ check("empty blog view builds footer and No items state", function()
     local screen = inst.screen_widget
     expect(screen ~= nil, "screen missing for empty blog view")
     local rows_group = screen[1][1][3]
-    expect(rows_group[1][1].text == "No items", "empty blog view has no No items text")
+    expect(rows_group[1][1][1].text == "No items", "empty blog view has no No items text")
     local footer_group = screen[1][1][4][1]
     expect(footer_group[1].icon == "chevron.left", "empty blog view footer left chevron missing")
     expect(footer_group[5].icon == "chevron.right", "empty blog view footer right chevron missing")
