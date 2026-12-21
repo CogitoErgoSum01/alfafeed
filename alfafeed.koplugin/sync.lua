@@ -548,9 +548,9 @@ function AlfaFeedSync:_cleanup_pending_images()
     self._image_seq = nil
 end
 
-function AlfaFeedSync:_report(progress_cb, phase, name, done, total, fetched, failed)
+function AlfaFeedSync:_report(progress_cb, phase, name, done, total, fetched, failed, source_name)
     local _ = self
-    if progress_cb and progress_cb(phase, name, done, total, fetched, failed) == false then
+    if progress_cb and progress_cb(phase, name, done, total, fetched, failed, source_name) == false then
         error(SYNC_CANCELLED)
     end
 end
@@ -625,7 +625,8 @@ function AlfaFeedSync:fetch_source_images(source, articles, progress_cb)
                     fetched_here = fetched_here + 1
                 end
             end
-            self:_report(progress_cb, "Images", article.title or "", url_i, #urls, fetched_here, failed_here)
+            self:_report(progress_cb, "Images", article.title or "", url_i, #urls, fetched_here, failed_here,
+                source and source.name or "")
         end
         if #pending > 0 then
             local key = self:articleKey(article)
@@ -1019,17 +1020,19 @@ function AlfaFeedSync:sync(export_dir, progress_cb)
     for source_i, source in ipairs(self.sources) do
         if source.enabled ~= false and source.fetch then
             self:_report(progress_cb, "Fetching", source.name or source.url or "?",
-                source_i, #self.sources, images_fetched, images_failed)
+                source_i, #self.sources, images_fetched, images_failed, source.name or "")
             local ok, result, err = pcall(source.fetch)
             if ok and type(result) == "table" and err == nil then
+                local new_articles = {}
                 for _, article in ipairs(result) do
                     if self:article_matches_keywords(article, source) and self:storeArticle(article) then
                         table.insert(added_articles, article)
+                        table.insert(new_articles, article)
                     end
                 end
                 self:_note_fetch_outcome(source, #result)
                 if source.fetch_images ~= false then
-                    local counts = self:fetch_source_images(source, result, progress_cb)
+                    local counts = self:fetch_source_images(source, new_articles, progress_cb)
                     images_fetched = images_fetched + counts.fetched
                     images_failed = images_failed + counts.failed
                     images_skipped = images_skipped + counts.skipped
@@ -1084,7 +1087,7 @@ function AlfaFeedSync:export_articles(articles, export_dir, progress_cb)
     for i, article in ipairs(articles) do
         local totals = self._image_totals or {}
         self:_report(progress_cb, "Building", article.title or "", i, #articles,
-            totals.fetched or 0, totals.failed or 0)
+            totals.fetched or 0, totals.failed or 0, article.source or "")
         local path = self:epub_path(article, export_dir)
         if path and self:buildEPUB({ article }, path) then
             exported = exported + 1

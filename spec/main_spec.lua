@@ -651,6 +651,25 @@ describe("alfafeed", function()
         assert.are.equal(1, result.images_fetched)
     end)
 
+    it("sync fetches images only for newly added articles", function()
+        local plugin = AlfaFeedSync:new({})
+        local seen = {}
+        plugin.fetch_source_images = function(_, _source, articles)
+            table.insert(seen, #articles)
+            return { fetched = 0, failed = 0, skipped = 0 }
+        end
+        plugin:addSource({
+            name = "S",
+            url = "https://x/feed",
+            fetch = function()
+                return {{ title = "A", url = "https://x/1" }}
+            end,
+        })
+        plugin:sync()
+        plugin:sync()
+        assert.are.same({ 1, 0 }, seen)
+    end)
+
     it("adds a source that persists without an OPML entry", function()
         reset_root()
         os.execute("mkdir -p " .. spec_root .. "/alfafeed")
