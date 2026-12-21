@@ -41,7 +41,7 @@ jobs:
           mkdir -p .cache/koreader
           curl -fL -o .cache/koreader/runtime.tar.xz "https://github.com/koreader/koreader/releases/download/${KOREADER_VERSION}/koreader-linux-x86_64-${KOREADER_VERSION}.tar.xz"
           tar -xf .cache/koreader/runtime.tar.xz -C .cache/koreader
-      - name: E2E smoke kept-after-cancel (red baseline until #115 fix)
+      - name: E2E smoke
         run: |
           ALFAFEED_KO_EMULATOR="$GITHUB_WORKSPACE/.cache/koreader/bin/koreader" ALFAFEED_E2E_KEEP=1 xvfb-run -s '-screen 0 800x600x24' ./tests/e2e/run.sh
       - name: Upload e2e sandbox

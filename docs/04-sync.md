@@ -53,6 +53,16 @@ Notes:
   downloaded so far (remaining articles are built and the cache
   saved) or roll back (EPUBs built by this run are deleted, temp
   images cleaned, cache file left as it was before the sync).
+  On Keep, missing article images are fetched first for the kept
+  set (`fetch_kept_images` in `sync.lua`, sources with
+  `fetch_images` on only), so kept EPUBs embed images exactly like
+  completed-sync EPUBs. EPUB body HTML is escaped for stray
+  ampersands and less-than signs that do not form entities or tags
+  before export, so summary-derived text renders as text instead
+  of invalid markup in both paths. Summaries that themselves
+  contain markup are not rendered as a text paragraph, so feeds
+  with HTML descriptions do not show escaped tags at the top of
+  the article.
 - Modal saves validate first: name must be non-empty and URL must
   be `http://` or `https://`. Invalid input shows an error and
   stores nothing, so the previous configuration stays in effect.

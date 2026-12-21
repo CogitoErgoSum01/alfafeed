@@ -323,6 +323,41 @@ describe("alfafeed", function()
         local entries = build_epub_entries({ { title = "First" }, { title = "Second" } })
         assert.is_truthy(entries["OEBPS/content.opf"]:find(">Digest</dc:title>", 1, true))
         assert.is_truthy(entries["OEBPS/toc.ncx"]:find("<docTitle><text>Digest</text>", 1, true))
+        assert.is_truthy(entries["OEBPS/c1.xhtml"]:find("<title>First</title>", 1, true))
+    end)
+
+    it("escapes stray ampersand and less-than in epub body html", function()
+        local entries = build_epub_entries({ { title = "T", content_html = "Fish & chips <3" } })
+        local chapter = entries["OEBPS/c1.xhtml"]
+        assert.is_truthy(chapter:find("Fish &amp; chips &lt;3", 1, true))
+        assert.is_falsy(chapter:find("& chips", 1, true))
+        assert.is_falsy(chapter:find("<3", 1, true))
+    end)
+
+    it("preserves valid entities and tags in epub body html", function()
+        local entries = build_epub_entries({ { title = "T", content_html = "<p>Tom &amp; Jerry &lt;3 &#39;ok&#39;</p>" } })
+        local chapter = entries["OEBPS/c1.xhtml"]
+        assert.is_truthy(chapter:find("<p>Tom &amp; Jerry &lt;3 &#39;ok&#39;</p>", 1, true))
+        assert.is_falsy(chapter:find("&amp;amp;", 1, true))
+    end)
+
+    it("escapes bare ampersand inside tag attributes", function()
+        local entries = build_epub_entries({ { title = "T", content_html = '<p><a href="https://x/?a=1&b=2">L</a></p>' } })
+        assert.is_truthy(entries["OEBPS/c1.xhtml"]:find('href="https://x/?a=1&amp;b=2"', 1, true))
+    end)
+
+    it("does not render html summary as escaped markup", function()
+        local entries = build_epub_entries({ { title = "T", summary = "<p>Teaser &amp; more</p>", content_html = "<p>Full body</p>" } })
+        local chapter = entries["OEBPS/c1.xhtml"]
+        assert.is_falsy(chapter:find("&lt;p&gt;", 1, true))
+        assert.is_falsy(chapter:find("Teaser", 1, true))
+        assert.is_truthy(chapter:find("<p>Full body</p>", 1, true))
+    end)
+
+    it("still shows plain summary as escaped text", function()
+        local entries = build_epub_entries({ { title = "T", summary = "Fish & chips <3", content_html = "<p>Full body</p>" } })
+        local chapter = entries["OEBPS/c1.xhtml"]
+        assert.is_truthy(chapter:find("<p>Fish &amp; chips &lt;3</p>", 1, true))
     end)
 
     it("sync skips dead sources", function()
@@ -762,6 +797,61 @@ describe("alfafeed", function()
         assert.are.equal(1, #pending)
         assert.are.equal("0.jpg", pending[1].name)
         assert.are.equal("https://a.example/good.jpg", pending[1].url)
+    end)
+
+    it("fetch_kept_images fetches only flag-on sources missing pending", function()
+        reset_root()
+        local plugin = AlfaFeedSync:new({})
+        plugin.export_dir = spec_root .. "/exports"
+        os.execute("mkdir -p " .. spec_root .. "/exports")
+        local fetched = {}
+        plugin._fetch_image_binary = function(_, url)
+            table.insert(fetched, url)
+            return fake_jpeg
+        end
+        local on_article = {
+            title = "On",
+            link = "https://a.example/on",
+            source = "onfeed",
+            content_html = '<img src="https://a.example/on.jpg">',
+        }
+        local off_article = {
+            title = "Off",
+            link = "https://a.example/off",
+            source = "offfeed",
+            content_html = '<img src="https://a.example/off.jpg">',
+        }
+        plugin:addSource({ name = "onfeed", url = "https://a.example/onfeed", fetch_images = true })
+        plugin:addSource({ name = "offfeed", url = "https://a.example/offfeed", fetch_images = false })
+        plugin:fetch_kept_images({ on_article, off_article })
+        assert.are.equal(1, #fetched)
+        assert.are.equal("https://a.example/on.jpg", fetched[1])
+        assert.is_not_nil(plugin._pending_images["https://a.example/on"])
+        assert.is_nil(plugin._pending_images["https://a.example/off"])
+    end)
+
+    it("fetch_kept_images does not refetch articles with pending images", function()
+        reset_root()
+        local plugin = AlfaFeedSync:new({})
+        plugin.export_dir = spec_root .. "/exports"
+        os.execute("mkdir -p " .. spec_root .. "/exports")
+        local calls = 0
+        plugin._fetch_image_binary = function()
+            calls = calls + 1
+            return fake_jpeg
+        end
+        local article = {
+            title = "A",
+            link = "https://a.example/a",
+            source = "feed",
+            content_html = '<img src="https://a.example/a.jpg">',
+        }
+        local source = { name = "feed", url = "https://a.example/feed", fetch_images = true }
+        plugin:addSource(source)
+        plugin:fetch_source_images(source, { article })
+        assert.are.equal(1, calls)
+        plugin:fetch_kept_images({ article })
+        assert.are.equal(1, calls)
     end)
 
     it("sync abort via progress callback leaves cache unsaved and records partial", function()

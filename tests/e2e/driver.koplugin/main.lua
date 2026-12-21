@@ -78,25 +78,39 @@ function E2EDriver:runScenario()
             fetch_images = true,
             fetch = make_fetch(config.feed2_url, "E2ELater"),
         })
-        local sync_ok, sync_result = pcall(function()
-            return sync_plugin:sync(config.news_dir, function(phase)
-                return phase ~= "Images"
+        local complete = config.scenario == "complete"
+        table.insert(lines, "scenario=" .. (complete and "complete" or "kept"))
+        if complete then
+            local sync_ok, sync_result = pcall(function()
+                return sync_plugin:sync(config.news_dir)
             end)
-        end)
-        local cancelled = not sync_ok
-            and tostring(sync_result):find("AlfaFeedSyncCancelled", 1, true) ~= nil
-        table.insert(lines, "cancelled=" .. tostring(cancelled))
-        local partial = sync_plugin._sync_partial
-        local kept = partial and partial.added or {}
-        table.insert(lines, "added=" .. tostring(#kept))
-        local helper = sync_plugin.fetch_kept_images ~= nil
-        table.insert(lines, "kept_helper=" .. tostring(helper))
-        if helper then
-            sync_plugin:fetch_kept_images(kept)
+            table.insert(lines, "sync_ok=" .. tostring(sync_ok))
+            if not sync_ok then
+                error(sync_result)
+            end
+            table.insert(lines, "cancelled=false")
+            table.insert(lines, "exported=" .. tostring(sync_result.exported))
+        else
+            local sync_ok, sync_result = pcall(function()
+                return sync_plugin:sync(config.news_dir, function(phase)
+                    return phase ~= "Images"
+                end)
+            end)
+            local cancelled = not sync_ok
+                and tostring(sync_result):find("AlfaFeedSyncCancelled", 1, true) ~= nil
+            table.insert(lines, "cancelled=" .. tostring(cancelled))
+            local partial = sync_plugin._sync_partial
+            local kept = partial and partial.added or {}
+            table.insert(lines, "added=" .. tostring(#kept))
+            local helper = sync_plugin.fetch_kept_images ~= nil
+            table.insert(lines, "kept_helper=" .. tostring(helper))
+            if helper then
+                sync_plugin:fetch_kept_images(kept)
+            end
+            local exported = sync_plugin:export_articles(kept, config.news_dir)
+            table.insert(lines, "exported=" .. tostring(exported))
+            sync_plugin:save_cache()
         end
-        local exported = sync_plugin:export_articles(kept, config.news_dir)
-        table.insert(lines, "exported=" .. tostring(exported))
-        sync_plugin:save_cache()
     end)
     finish(ok, err)
 end

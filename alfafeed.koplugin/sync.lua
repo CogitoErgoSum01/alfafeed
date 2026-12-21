@@ -121,6 +121,37 @@ local function xml_escape(text)
     return (text:gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;"))
 end
 
+local function escape_stray_markup(text)
+    local out = {}
+    local i = 1
+    while i <= #text do
+        local ch = text:sub(i, i)
+        if ch == "&" then
+            local rest = text:sub(i)
+            local entity = rest:match("^&%a[%w]*;") or rest:match("^&#%d+;") or rest:match("^&#x%x+;")
+            if entity then
+                table.insert(out, entity)
+                i = i + #entity
+            else
+                table.insert(out, "&amp;")
+                i = i + 1
+            end
+        elseif ch == "<" then
+            local next_ch = text:sub(i + 1, i + 1)
+            if next_ch:match("[%a/!?]") then
+                table.insert(out, "<")
+            else
+                table.insert(out, "&lt;")
+            end
+            i = i + 1
+        else
+            table.insert(out, ch)
+            i = i + 1
+        end
+    end
+    return table.concat(out)
+end
+
 local function xml_tag(block, tag)
     local value = block:match("<" .. tag .. "[^>]*>([%s%S]-)</" .. tag .. ">")
     if not value then
@@ -604,6 +635,36 @@ function AlfaFeedSync:fetch_source_images(source, articles, progress_cb)
         end
     end
     return counts
+end
+
+function AlfaFeedSync:fetch_kept_images(articles, progress_cb)
+    local fallback_source = { name = "", fetch_images = true }
+    local grouped = {}
+    for _, article in ipairs(articles or {}) do
+        local key = self:articleKey(article)
+        if key and not (self._pending_images and self._pending_images[key]) then
+            local source
+            for _, candidate in ipairs(self.sources) do
+                if candidate.name == article.source then
+                    source = candidate
+                    break
+                end
+            end
+            if not source or source.fetch_images ~= false then
+                local bucket = source or fallback_source
+                grouped[bucket] = grouped[bucket] or {}
+                table.insert(grouped[bucket], article)
+            end
+        end
+    end
+    local totals = { fetched = 0, failed = 0, skipped = 0 }
+    for source, list in pairs(grouped) do
+        local counts = self:fetch_source_images(source, list, progress_cb)
+        totals.fetched = totals.fetched + counts.fetched
+        totals.failed = totals.failed + counts.failed
+        totals.skipped = totals.skipped + counts.skipped
+    end
+    return totals
 end
 
 function AlfaFeedSync:fetch_raw(url, timeout_s)
@@ -1124,12 +1185,15 @@ function AlfaFeedSync:buildEPUB(articles, output_path)
                     html = html .. '<p class="date">' .. xml_escape(article.published_at) .. '</p>'
                 end
                 if flags.show_description ~= false and article.summary and article.summary ~= ""
-                    and article.summary ~= article.content_html then
+                    and article.summary ~= article.content_html
+                    and not article.summary:find("<[%a/!?]") then
                     html = html .. '<p>' .. xml_escape(article.summary) .. '</p>'
                 end
                 local body_html = article.content_html or ""
                 if flags.content_mode == "plain" then
                     body_html = "<p>" .. xml_escape(body_html:gsub("<[^>]*>", " "):gsub("%s+", " ")) .. "</p>"
+                else
+                    body_html = escape_stray_markup(body_html)
                 end
                 html = html .. self:_localize_html(body_html, by_url) .. '</body></html>'
                 writer:addFileFromMemory("OEBPS/c" .. i .. ".xhtml", html)

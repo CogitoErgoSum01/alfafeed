@@ -1007,6 +1007,9 @@ function AlfaFeed:syncNow()
                 name_box:setText(name or "")
                 frac_box:setText(string.format("%d/%d", done or 0, total or 0))
                 counts_box:setText(string.format("%d fetched · %d failed", fetched or 0, failed or 0))
+                for _, box in ipairs({ phase_box, name_box, frac_box, counts_box }) do
+                    if not box._bb and type(box.update) == "function" then box:update() end
+                end
                 centered:paintTo(Screen.bb, 0, 0)
                 if dialog.dimen then
                     Screen:refreshUI(dialog.dimen.x, dialog.dimen.y, dialog.dimen.w, dialog.dimen.h)
@@ -1047,6 +1050,7 @@ function AlfaFeed:syncNow()
             local keep = Trapper:confirm(_("Sync cancelled. Keep the articles downloaded so far?"),
                 _("Rollback"), _("Keep"))
             if keep and partial then
+                plugin:fetch_kept_images(partial.added)
                 plugin:export_articles(partial.added, self.news_dir)
                 plugin:save_cache()
             elseif partial then
