@@ -1499,10 +1499,12 @@ local FeedFormScreen = FocusManager:extend{
     fetch_images = true,
     on_back = nil,
     on_close = nil,
-    on_save = nil,
     on_toggle_enabled = nil,
     on_toggle_fetch_images = nil,
     on_advanced = nil,
+    on_edit_url = nil,
+    on_edit_name = nil,
+    on_edit_category = nil,
     covers_fullscreen = true,
     show_parent = nil,
     selected = { x = 1, y = 1 },
@@ -1516,28 +1518,7 @@ function FeedFormScreen:init()
     self:build()
 end
 
-function FeedFormScreen:onSwitchFocus(input)
-    if self._focused_input then
-        self._focused_input:unfocus()
-        self._focused_input:onCloseKeyboard()
-    end
-    UIManager:setDirty(nil, function()
-        return "ui", self.dimen
-    end)
-    self._focused_input = input
-    input:focus()
-    local reader_settings = rawget(_G, "G_reader_settings")
-    if (Device:hasKeyboard() or Device:hasScreenKB()) and reader_settings
-        and reader_settings:nilOrFalse("virtual_keyboard_enabled") then
-        return
-    end
-    input:onShowKeyboard()
-end
-
 function FeedFormScreen:build()
-    local InputText = require("ui/widget/inputtext")
-    local BottomContainer = require("ui/widget/container/bottomcontainer")
-    local TopContainer = require("ui/widget/container/topcontainer")
     local sw, sh = Screen:getWidth(), Screen:getHeight()
     local pad = Size.padding.large
     local top_bar, close_widget, nav_widgets = buildNavBar({
@@ -1555,64 +1536,11 @@ function FeedFormScreen:build()
     })
     self.nav_widgets = nav_widgets
     self.close_button = close_widget
-    local label_w = 0
-    for _, label_text in ipairs({ _("Feed URL"), _("Category") }) do
-        local probe = TextWidget:new{ text = label_text, face = Font:getFace("smallinfofontbold") }
-        label_w = math.max(label_w, probe:getSize().w)
-    end
-    label_w = label_w + Size.padding.small
-    local field_overhead = 2 * (Size.padding.default + Size.margin.default + Size.border.inputtext)
-    local field_w = sw - label_w - 2 * pad - Size.padding.large - field_overhead
-    local field_h = Size.item.height_default
-    local field_row_h = field_h + field_overhead
-    local function fieldRow(label, input, label_h)
-        return HorizontalGroup:new{
-            align = "center",
-            LeftContainer:new{
-                dimen = Geom:new{ w = label_w, h = label_h },
-                TextWidget:new{ text = label, face = Font:getFace("smallinfofontbold"), max_width = label_w },
-            },
-            HorizontalSpan:new{ width = Size.padding.large },
-            input,
-        }
-    end
-    self.url_input = InputText:new{
-        text = self.url_text or "",
-        hint = "https://",
-        width = field_w,
-        height = field_h * 6,
-        cursor_at_end = false,
-        parent = self,
-        show_parent = self,
-    }
-    self.name_input = InputText:new{
-        text = self.name_text or "",
-        hint = _("Auto from feed title"),
-        width = field_w,
-        height = field_h,
-        focused = false,
-        parent = self,
-        show_parent = self,
-    }
-    self.category_input = InputText:new{
-        text = self.category_text or "",
-        hint = _("Uncategorized"),
-        width = field_w,
-        height = field_h,
-        focused = false,
-        parent = self,
-        show_parent = self,
-    }
-    local fields = VerticalGroup:new{
-        fieldRow(_("Feed URL"), self.url_input, field_h * 6 + field_overhead),
-        VerticalSpan:new{ height = Size.padding.large },
-        fieldRow(_("Name"), self.name_input, field_row_h),
-        VerticalSpan:new{ height = Size.padding.large },
-        fieldRow(_("Category"), self.category_input, field_row_h),
-    }
-    self.layout = { { self.url_input }, { self.name_input }, { self.category_input } }
     local row_h = Size.item.height_large
     local inner_w = sw - 2 * pad
+    local label_w = math.floor(inner_w * 0.42)
+    local label_face = Font:getFace("cfont", 22)
+    local value_face = Font:getFace("cfont", 20)
     local function tapRow(label_widget, on_tap)
         local row_dimen = Geom:new{ w = inner_w, h = row_h }
         local row = InputContainer:new{
@@ -1627,54 +1555,125 @@ function FeedFormScreen:build()
         end
         return row
     end
-    self.enabled_label = TextWidget:new{
-        text = (self.enabled and "✓ " or "") .. _("Enabled"),
-        face = Font:getFace("smallinfofont"),
-    }
-    self.fetch_label = TextWidget:new{
-        text = (self.fetch_images and "✓ " or "") .. _("Fetch images"),
-        face = Font:getFace("smallinfofont"),
-    }
-    local icon_row = HorizontalGroup:new{
-        align = "center",
-        TextWidget:new{ text = _("Icon:"), face = Font:getFace("smallinfofontbold"), max_width = label_w },
-        HorizontalSpan:new{ width = Size.padding.large },
-        TextWidget:new{ text = self.icon_text or _("auto"), face = Font:getFace("smallinfofont") },
-    }
-    local rest = VerticalGroup:new{
-        CenterContainer:new{ dimen = Geom:new{ w = inner_w, h = row_h }, icon_row },
-        tapRow(self.enabled_label, function()
-            if self.on_toggle_enabled then
-                self.on_toggle_enabled()
+    local function pillSwitch(checked, on_tap)
+        local pill_h = math.max(Screen:scaleBySize(36), math.floor(row_h * 0.44))
+        local dimen = Geom:new{ w = math.floor(pill_h * 1.9), h = pill_h }
+        local switch = InputContainer:new{
+            dimen = dimen,
+            HorizontalSpan:new{ width = 1 },
+            ges_events = { Tap = { GestureRange:new{ ges = "tap", range = dimen } } },
+        }
+        switch.checked = checked
+        switch.onTap = function()
+            if on_tap then
+                on_tap()
             end
-        end),
-        tapRow(self.fetch_label, function()
-            if self.on_toggle_fetch_images then
-                self.on_toggle_fetch_images()
+            return true
+        end
+        switch.paintTo = function(self, bb, x, y)
+            InputContainer.paintTo(self, bb, x, y)
+            local d = self.dimen
+            local track = self.checked and Blitbuffer.COLOR_BLACK or Blitbuffer.COLOR_LIGHT_GRAY
+            bb:paintRoundedRect(d.x, d.y, d.w, d.h, track, math.floor(d.h / 2) - 1)
+            local pad2 = math.max(2, math.floor(d.h * 0.12))
+            local knob = d.h - 2 * pad2
+            local kx = d.x + pad2
+            if self.checked then
+                kx = d.x + d.w - pad2 - knob
             end
-        end),
-        tapRow(TextWidget:new{ text = _("Advanced…"), face = Font:getFace("smallinfofont") }, function()
-            if self.on_advanced then
-                self.on_advanced()
-            end
-        end),
+            local knob_color = self.checked and Blitbuffer.COLOR_WHITE or Blitbuffer.COLOR_BLACK
+            bb:paintRoundedRect(kx, d.y + pad2, knob, knob, knob_color, math.floor(knob / 2) - 1)
+        end
+        return switch
+    end
+    local function rowContent(label, right_widget)
+        return HorizontalGroup:new{
+            align = "center",
+            LeftContainer:new{
+                dimen = Geom:new{ w = label_w, h = row_h },
+                TextWidget:new{ text = label, face = label_face },
+            },
+            RightContainer:new{
+                dimen = Geom:new{ w = inner_w - label_w, h = row_h },
+                right_widget,
+            },
+        }
+    end
+    local function chevronRight(value)
+        local children = {}
+        if value ~= nil and value ~= "" then
+            table.insert(children, TextWidget:new{
+                text = value,
+                face = value_face,
+                fgcolor = Blitbuffer.COLOR_DARK_GRAY,
+                max_width = inner_w - label_w - Screen:scaleBySize(64),
+            })
+            table.insert(children, HorizontalSpan:new{ width = Size.padding.default })
+        end
+        table.insert(children, IconWidget:new{ icon = "chevron.right", width = Screen:scaleBySize(48), height = Screen:scaleBySize(48), alpha = true })
+        return HorizontalGroup:new{ align = "center", unpack(children) }
+    end
+    self.url_row = tapRow(rowContent(_("Feed URL"), chevronRight(self.url_text)), function()
+        if self.on_edit_url then
+            self.on_edit_url()
+        end
+    end)
+    self.name_row = tapRow(rowContent(_("Name"), chevronRight(self.name_text)), function()
+        if self.on_edit_name then
+            self.on_edit_name()
+        end
+    end)
+    self.category_row = tapRow(rowContent(_("Category"), chevronRight(self.category_text)), function()
+        if self.on_edit_category then
+            self.on_edit_category()
+        end
+    end)
+    local icon_row = CenterContainer:new{
+        dimen = Geom:new{ w = inner_w, h = row_h },
+        rowContent(_("Icon"), TextWidget:new{
+            text = self.icon_text or _("auto"),
+            face = value_face,
+            fgcolor = Blitbuffer.COLOR_DARK_GRAY,
+            max_width = inner_w - label_w - Size.padding.large,
+        }),
     }
-    local button_row = HorizontalGroup:new{
-        align = "center",
-        Button:new{
-            text = _("Save"),
-            radius = Size.radius.button,
-            callback = function() if self.on_save then self.on_save() end end,
-            show_parent = self,
-        },
-        HorizontalSpan:new{ width = Size.padding.large },
-        Button:new{
-            text = _("Cancel"),
-            radius = Size.radius.button,
-            callback = function() if self.on_back then self.on_back() end end,
-            show_parent = self,
-        },
-    }
+    self.enabled_switch = pillSwitch(self.enabled, function()
+        if self.on_toggle_enabled then
+            self.on_toggle_enabled()
+        end
+    end)
+    self.enabled_row = tapRow(rowContent(_("Enabled"), self.enabled_switch), function()
+        if self.on_toggle_enabled then
+            self.on_toggle_enabled()
+        end
+    end)
+    self.fetch_switch = pillSwitch(self.fetch_images, function()
+        if self.on_toggle_fetch_images then
+            self.on_toggle_fetch_images()
+        end
+    end)
+    self.fetch_row = tapRow(rowContent(_("Fetch images"), self.fetch_switch), function()
+        if self.on_toggle_fetch_images then
+            self.on_toggle_fetch_images()
+        end
+    end)
+    self.advanced_row = tapRow(rowContent(_("Advanced…"), chevronRight(nil)), function()
+        if self.on_advanced then
+            self.on_advanced()
+        end
+    end)
+    self.layout = { { self.url_row }, { self.name_row }, { self.category_row }, { self.enabled_row }, { self.fetch_row }, { self.advanced_row } }
+    local rows = { self.url_row, self.name_row, self.category_row, icon_row, self.enabled_row, self.fetch_row, self.advanced_row }
+    local rows_with_sep = {}
+    for i, row in ipairs(rows) do
+        if i > 1 then
+            table.insert(rows_with_sep, LineWidget:new{
+                dimen = Geom:new{ w = inner_w, h = Screen:scaleBySize(2) },
+                background = Blitbuffer.COLOR_LIGHT_GRAY,
+            })
+        end
+        table.insert(rows_with_sep, row)
+    end
     local sep = LineWidget:new{
         dimen = Geom:new{ w = sw, h = Size.line.medium },
         background = Blitbuffer.COLOR_DARK_GRAY,
@@ -1685,33 +1684,19 @@ function FeedFormScreen:build()
         padding_right = pad,
         bordersize = 0,
         background = Blitbuffer.COLOR_WHITE,
-        VerticalGroup:new{
-            fields,
-            VerticalSpan:new{ height = Size.padding.large },
-            rest,
-        },
+        VerticalGroup:new(rows_with_sep),
     }
-    local button_h = button_row:getSize().h
-    local bottom_margin = Size.padding.large * 3
     self[1] = FrameContainer:new{
         padding = 0,
         bordersize = 0,
         background = Blitbuffer.COLOR_WHITE,
         width = sw,
         height = sh,
+        align = "top",
         VerticalGroup:new{
-            TopContainer:new{
-                dimen = Geom:new{ x = 0, y = 0, w = sw, h = sh - button_h - bottom_margin },
-                VerticalGroup:new{
-                    top_bar,
-                    sep,
-                    body,
-                },
-            },
-            BottomContainer:new{
-                dimen = Geom:new{ x = 0, y = sh - button_h - bottom_margin, w = sw, h = button_h },
-                button_row,
-            },
+            top_bar,
+            sep,
+            body,
         },
     }
 end
@@ -1742,6 +1727,7 @@ function AlfaFeed:openSourceEditor(sync_plugin, source)
     local dialog
     local form
     local showAdvanced, showAdvancedMore
+    local persist
     local function closeDialog()
         if dialog then
             UIManager:close(dialog)
@@ -1752,22 +1738,10 @@ function AlfaFeed:openSourceEditor(sync_plugin, source)
         UIManager:nextTick(fn)
     end
     local function harvest()
-        if form then
-            edited_url = form.url_input:getText() or edited_url
-            edited_name = form.name_input:getText() or edited_name
-            category = form.category_input:getText() or category
-            category = category:match("^%s*(.-)%s*$") or ""
-        end
+        category = category:match("^%s*(.-)%s*$") or ""
     end
     local function refreshForm()
         harvest()
-        for _, field in ipairs({ form.url_input, form.name_input, form.category_input }) do
-            if field then
-                field:unfocus()
-                field:onCloseKeyboard()
-            end
-        end
-        form._focused_input = nil
         form.url_text = edited_url
         form.name_text = edited_name
         form.category_text = category
@@ -1780,6 +1754,7 @@ function AlfaFeed:openSourceEditor(sync_plugin, source)
     local function toggleRow(label, value, set_value, reopen_fn)
         return { text = (value and "✓ " or "") .. label, callback = function()
             set_value(not value)
+            persist()
             reopen(reopen_fn)
         end }
     end
@@ -1802,6 +1777,7 @@ function AlfaFeed:openSourceEditor(sync_plugin, source)
                         end
                         adv[field] = out
                         UIManager:close(list_dialog)
+                        persist()
                         UIManager:nextTick(reopen_fn)
                     end },
                 },
@@ -1840,6 +1816,7 @@ function AlfaFeed:openSourceEditor(sync_plugin, source)
                     { text = T(_("Content mode: %1"),
                         adv.content_mode == "plain" and _("Plain text") or _("Summary")), callback = function()
                         adv.content_mode = adv.content_mode == "plain" and "summary" or "plain"
+                        persist()
                         reopen(showAdvanced)
                     end },
                 },
@@ -1848,6 +1825,7 @@ function AlfaFeed:openSourceEditor(sync_plugin, source)
                         adv.date_preference == "updated" and _("Updated first")
                             or _("Published first")), callback = function()
                         adv.date_preference = adv.date_preference == "updated" and "published" or "updated"
+                        persist()
                         reopen(showAdvanced)
                     end },
                 },
@@ -1866,12 +1844,14 @@ function AlfaFeed:openSourceEditor(sync_plugin, source)
                 {
                     { text = T(_("Timeout: %1 s"), adv.fetch_timeout), callback = function()
                         adv.fetch_timeout = cycleValue(adv.fetch_timeout, { 10, 30, 60, 120 })
+                        persist()
                         reopen(showAdvancedMore)
                     end },
                 },
                 {
                     { text = T(_("Max items: %1"), adv.max_keep), callback = function()
                         adv.max_keep = cycleValue(adv.max_keep, { 50, 100, 200, 500 })
+                        persist()
                         reopen(showAdvancedMore)
                     end },
                 },
@@ -1900,8 +1880,12 @@ function AlfaFeed:openSourceEditor(sync_plugin, source)
         }
         UIManager:show(dialog)
     end
-    local function saveForm()
+    local persisted_url = source_url
+    persist = function()
         harvest()
+        if edited_url == "" then
+            return false
+        end
         local name_touched = edited_name ~= name_baseline
         local function fail(text)
             UIManager:show(InfoMessage:new{
@@ -1913,15 +1897,16 @@ function AlfaFeed:openSourceEditor(sync_plugin, source)
         local valid_name, valid_url = sync_plugin:validate_source_edit(placeholder_name, edited_url)
         if not valid_name then
             fail(T(_("Could not save source: %1"), tostring(valid_url)))
-            return
+            return false
         end
         if edited_name ~= "" then
             edited_name = valid_name
         end
-        local url_changed = valid_url ~= edited_url
+        local creating = persisted_url == nil
+        local url_changed = not creating and valid_url ~= persisted_url
         edited_url = valid_url
         local probed_icon_url = nil
-        if is_new or url_changed then
+        if creating or url_changed then
             local probe_ok, probe = pcall(function()
                 return sync_plugin:probe_feed(valid_url)
             end)
@@ -1943,14 +1928,14 @@ function AlfaFeed:openSourceEditor(sync_plugin, source)
                     edited_name = derived:gsub("^www%.", "")
                 end
             end
-            if url_changed and not is_new then
+            if url_changed then
                 icon_filename = ""
             end
         end
         local final_name, final_url = sync_plugin:validate_source_edit(edited_name, edited_url)
         if not final_name then
             fail(T(_("Could not save source: %1"), tostring(final_url)))
-            return
+            return false
         end
         edited_name, edited_url = final_name, final_url
         if probed_icon_url then
@@ -1976,25 +1961,67 @@ function AlfaFeed:openSourceEditor(sync_plugin, source)
             icon = icon_filename or "",
         }
         local ok, err
-        if is_new then
-            ok, err = sync_plugin:add_source(edited_name, edited_url, enabled, fetch_images, opts)
-        else
+        if persisted_url then
             ok, err = sync_plugin:save_source_edit(
-                source_url, edited_name, edited_url, enabled, fetch_images, opts)
+                persisted_url, final_name, final_url, enabled, fetch_images, opts)
+        else
+            ok, err = sync_plugin:add_source(final_name, final_url, enabled, fetch_images, opts)
         end
         if not ok then
             fail(T(_("Could not save source: %1"), tostring(err)))
-            return
+            return false
         end
+        persisted_url = final_url
         self:saveCategoryForSource(source and source.name, edited_name, category)
         self._display_sync_plugin = nil
-        self:showFeedManager()
-        UIManager:nextTick(function()
-            UIManager:show(InfoMessage:new{
-                text = _("Saved."),
-                timeout = 3,
-            })
-        end)
+        return true
+    end
+    local function editField(kind)
+        local InputDialog = require("ui/widget/inputdialog")
+        local value, title, hint
+        if kind == "url" then
+            value, title, hint = edited_url, _("Feed URL"), "https://"
+        elseif kind == "name" then
+            value, title, hint = edited_name, _("Name"), _("Auto from feed title")
+        else
+            value, title, hint = category, _("Category"), _("Uncategorized")
+        end
+        local dialog
+        dialog = InputDialog:new{
+            title = title,
+            input = value,
+            hint = hint,
+            buttons = {
+                {
+                    {
+                        text = _("Cancel"),
+                        id = "close",
+                        callback = function()
+                            UIManager:close(dialog)
+                        end,
+                    },
+                    {
+                        text = _("Save"),
+                        is_enter_default = true,
+                        callback = function()
+                            local new_value = dialog:getInputText() or ""
+                            if kind == "url" then
+                                edited_url = new_value
+                            elseif kind == "name" then
+                                edited_name = new_value
+                            else
+                                category = new_value
+                            end
+                            UIManager:close(dialog)
+                            persist()
+                            refreshForm()
+                        end,
+                    },
+                },
+            },
+        }
+        UIManager:show(dialog)
+        dialog:onShowKeyboard()
     end
     form = FeedFormScreen:new{
         title = is_new and _("Add feed") or _("Edit feed"),
@@ -2007,16 +2034,24 @@ function AlfaFeed:openSourceEditor(sync_plugin, source)
         show_parent = self,
         on_back = function() self:showFeedManager() end,
         on_close = function() self:closeScreen() end,
-        on_save = function() saveForm() end,
+        on_edit_url = function() editField("url") end,
+        on_edit_name = function() editField("name") end,
+        on_edit_category = function() editField("category") end,
         on_toggle_enabled = function()
-            harvest()
             enabled = not enabled
-            refreshForm()
+            if form.enabled_switch then
+                form.enabled_switch.checked = enabled
+                UIManager:setDirty(form.enabled_switch, function() return "ui", form.enabled_switch.dimen end)
+            end
+            persist()
         end,
         on_toggle_fetch_images = function()
-            harvest()
             fetch_images = not fetch_images
-            refreshForm()
+            if form.fetch_switch then
+                form.fetch_switch.checked = fetch_images
+                UIManager:setDirty(form.fetch_switch, function() return "ui", form.fetch_switch.dimen end)
+            end
+            persist()
         end,
         on_advanced = function() showAdvanced() end,
     }

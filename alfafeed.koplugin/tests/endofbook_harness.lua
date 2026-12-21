@@ -96,6 +96,7 @@ local function widget_module()
     function M:unfocus() end
     function M:onCloseKeyboard() end
     function M:getText() return self.text or self.input or "" end
+    function M:resetLayout() end
     function M:setText(t) self.text = t end
     function M:warn() end
     function M:err() end
@@ -656,7 +657,14 @@ check("feed5 new source probes title into name and advanced toggles persist on s
     inst:openSourceEditor(sync, nil)
     local form = inst.screen_widget
     expect(form ~= nil and form.title == "Add feed", "add form not shown")
-    form.url_input.text = "https://x/probed"
+    form.on_edit_url()
+    UIManager:flush()
+    local url_dialog = UIManager:getTopmostVisibleWidget()
+    expect(url_dialog ~= nil and url_dialog.title == "Feed URL", "url edit dialog not shown")
+    url_dialog.input = "https://x/probed"
+    find_button(url_dialog, "Save").callback()
+    UIManager:flush()
+    expect(form.url_text == "https://x/probed", "url value not updated from dialog")
     form.on_advanced()
     UIManager:flush()
     local top = UIManager:getTopmostVisibleWidget()
@@ -669,7 +677,6 @@ check("feed5 new source probes title into name and advanced toggles persist on s
     find_button(top, "Back").callback()
     UIManager:flush()
     expect(UIManager:getTopmostVisibleWidget() == form, "form not back on top after advanced")
-    form.on_save()
     UIManager:flush()
     local stored = sync.source_overrides["https://x/probed"]
     expect(stored ~= nil, "probed source not stored")
@@ -691,8 +698,14 @@ check("feed5 edit flow saves category into the category map", function()
     local top = UIManager:getTopmostVisibleWidget()
     expect(top ~= nil and top.title == "Edit feed", "edit form not on top")
     local form = inst.screen_widget
-    form.category_input.text = "Tech"
-    form.on_save()
+    form.on_edit_category()
+    UIManager:flush()
+    local category_dialog = UIManager:getTopmostVisibleWidget()
+    expect(category_dialog ~= nil and category_dialog.title == "Category", "category edit dialog not shown")
+    category_dialog.input = "Tech"
+    find_button(category_dialog, "Save").callback()
+    UIManager:flush()
+    expect(form.category_text == "Tech", "category value not updated from dialog")
     UIManager:flush()
     expect(inst.category_map.by_source["HN"] == "Tech", "category not saved into map, got " .. tostring(inst.category_map.by_source["HN"]))
     local LuaSettings = require("luasettings")
@@ -767,6 +780,62 @@ check("feed5 display flags hide title in rows", function()
     sync.source_overrides[url] = nil
     sync:save_source_overrides()
     write_test_opml()
+    return true
+end)
+
+check("form field row opens InputDialog and save updates value", function()
+    UIManager:reset()
+    write_test_opml()
+    local inst = new_instance(bfile)
+    inst.path = script_dir .. "/.."
+    local sync = inst:loadSyncPlugin()
+    sync.probe_feed = function() return { title = "Probed Feed", icon_url = "https://x/logo.png" } end
+    sync.download_icon = function() return "iconfile.png" end
+    inst:openSourceEditor(sync, nil)
+    local form = inst.screen_widget
+    expect(form ~= nil and form.title == "Add feed", "add form not shown")
+    expect(form.url_row ~= nil and form._scroll_container == nil, "field rows or scroll container state wrong")
+    form.on_edit_url()
+    UIManager:flush()
+    local dialog = UIManager:getTopmostVisibleWidget()
+    expect(dialog ~= nil and dialog.title == "Feed URL", "url dialog not on top")
+    expect(dialog.input == "", "url dialog initial input not empty")
+    dialog.input = "https://x/typed"
+    find_button(dialog, "Save").callback()
+    UIManager:flush()
+    expect(form.url_text == "https://x/typed", "url value not updated after dialog save")
+    expect(UIManager:getTopmostVisibleWidget() == form, "form not back on top after dialog save")
+    return true
+end)
+
+check("form toggle flips in place without rebuild and persists", function()
+    UIManager:reset()
+    write_test_opml()
+    local inst = new_instance(bfile)
+    inst.path = script_dir .. "/.."
+    local sync = inst:loadSyncPlugin()
+    sync.probe_feed = function() return { title = "Probed Feed", icon_url = "https://x/logo.png" } end
+    sync.download_icon = function() return "iconfile.png" end
+    inst:openSourceEditor(sync, nil)
+    local form = inst.screen_widget
+    expect(form ~= nil and form.title == "Add feed", "add form not shown")
+    form.on_edit_url()
+    UIManager:flush()
+    local dialog = UIManager:getTopmostVisibleWidget()
+    dialog.input = "https://x/typed-toggle"
+    find_button(dialog, "Save").callback()
+    UIManager:flush()
+    local switch_before = form.enabled_switch
+    local row_before = form.url_row
+    local initial_enabled = switch_before.checked
+    form.on_toggle_enabled()
+    UIManager:flush()
+    expect(form.enabled_switch == switch_before, "enabled switch rebuilt on toggle")
+    expect(form.url_row == row_before, "form rebuilt on toggle")
+    expect(form.enabled_switch.checked ~= initial_enabled, "enabled switch did not flip in place")
+    local stored = sync.source_overrides["https://x/typed-toggle"]
+    expect(stored ~= nil, "source not stored after save")
+    expect(stored.enabled == (not initial_enabled), "toggled enabled state not persisted")
     return true
 end)
 
@@ -1102,8 +1171,8 @@ check("feed editor flow persists Fetch Images off", function()
     expect(form.fetch_images == true, "fetch images initially on")
     form.on_toggle_fetch_images()
     UIManager:flush()
-    expect(form.fetch_label.text == "Fetch images", "fetch images toggle did not turn off")
-    form.on_save()
+    expect(form.fetch_switch.checked == false, "fetch images toggle did not turn off")
+    form.on_back()
     UIManager:flush()
     local refreshed_hn
     for _, item in ipairs(inst.screen_widget.items or {}) do
@@ -1137,8 +1206,15 @@ check("add source action in feeds list creates a persisted source", function()
     UIManager:flush()
     local form = inst.screen_widget
     expect(form ~= nil and form.title == "Add feed", "add form not on top after Add source tap")
-    form.url_input.text = "https://www.baeldung.com/feed"
-    form.on_save()
+    form.on_edit_url()
+    UIManager:flush()
+    local baeldung_dialog = UIManager:getTopmostVisibleWidget()
+    expect(baeldung_dialog ~= nil and baeldung_dialog.title == "Feed URL", "url edit dialog not shown")
+    baeldung_dialog.input = "https://www.baeldung.com/feed"
+    find_button(baeldung_dialog, "Save").callback()
+    UIManager:flush()
+    expect(form.url_text == "https://www.baeldung.com/feed", "url value not updated from dialog")
+    form.on_back()
     UIManager:flush()
     local host_item
     for _, item in ipairs(inst.screen_widget.items or {}) do
