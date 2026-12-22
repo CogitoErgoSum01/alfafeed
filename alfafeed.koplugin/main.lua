@@ -1160,9 +1160,30 @@ function AlfaFeed:_runReadStateSync()
     if not plugin then return end
     local result = plugin:sync_read_state(self.news_dir)
     self:_applyReadPaths(result and result.read_paths)
+    local opened = self.settings and self.settings:readSetting("opened_articles") or {}
+    local queued = false
+    for _, article in ipairs(plugin.cache or {}) do
+        if article.server_id and not article.is_read then
+            local path = plugin:epub_path(article, self.news_dir)
+            if path and opened[path] then
+                if plugin:queue_read_mark(article.server_id) then
+                    queued = true
+                end
+            end
+        end
+    end
+    if queued then
+        plugin:_flush_read_marks()
+    end
     if self.screen_widget then
         self:refresh()
     end
+end
+
+function AlfaFeed:_flushPendingReadMarks()
+    local plugin = self:loadSyncPlugin()
+    if not plugin then return end
+    plugin:_flush_read_marks()
 end
 
 function AlfaFeed:_scheduleReadStateSync()
@@ -1170,8 +1191,12 @@ function AlfaFeed:_scheduleReadStateSync()
     self._read_state_sync_scheduled = true
     UIManager:scheduleIn(0.5, function()
         self._read_state_sync_scheduled = false
-        if self.screen_widget and self:_networkOnline() then
-            self:_runReadStateSync()
+        if self:_networkOnline() then
+            if self.screen_widget then
+                self:_runReadStateSync()
+            else
+                self:_flushPendingReadMarks()
+            end
         end
     end)
 end

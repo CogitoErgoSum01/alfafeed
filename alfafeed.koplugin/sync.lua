@@ -746,6 +746,53 @@ local function greader_url_encode(value)
     end))
 end
 
+local function normalize_url_key(url)
+    if type(url) ~= "string" then
+        return ""
+    end
+    local u = url:gsub("^%s+", ""):gsub("%s+$", "")
+    u = u:gsub("#.*$", "")
+    local scheme, rest = u:match("^([%a][%w%+%-%.]*)://(.+)$")
+    if not scheme then
+        return u:lower()
+    end
+    scheme = scheme:lower()
+    local raw_host = rest:match("^([^/]+)") or ""
+    local tail = rest:sub(#raw_host + 1)
+    local host_only, port = raw_host:lower():match("^([^:]+):(%d+)$")
+    if not host_only then
+        host_only = raw_host:lower()
+        port = nil
+    end
+    if host_only:sub(1, 4) == "www." then
+        host_only = host_only:sub(5)
+    end
+    local port_suffix = ""
+    if port and not ((scheme == "http" and port == "80") or (scheme == "https" and port == "443")) then
+        port_suffix = ":" .. port
+    end
+    local path = tail:match("^[^?]*") or ""
+    local query = tail:match("%?(.*)$")
+    path = path:gsub("/+$", "")
+    local query_key = ""
+    if query and query ~= "" then
+        local kept = {}
+        for pair in query:gmatch("[^&]+") do
+            local qkey = (pair:match("^([^=]*)") or ""):lower()
+            if qkey:sub(1, 4) ~= "utm_" and qkey ~= "fbclid" and qkey ~= "gclid" then
+                table.insert(kept, pair)
+            end
+        end
+        table.sort(kept)
+        if #kept > 0 then
+            query_key = "?" .. table.concat(kept, "&")
+        end
+    end
+    return host_only .. port_suffix .. path .. query_key
+end
+
+AlfaFeedSync._normalize_url_key = normalize_url_key
+
 local function greader_alternate_base(base)
     if base:sub(1, 8) == "https://" then
         return "http://" .. base:sub(9)
@@ -1054,10 +1101,10 @@ function AlfaFeedSync:_greader_read_ids(stream_id)
     return ids
 end
 
-function AlfaFeedSync:_greader_stream_contents(stream_id)
+function AlfaFeedSync:_greader_stream_contents(stream_id, max_pages)
     local items = {}
     local continuation = nil
-    for _ = 1, GREADER_MAX_PAGES do
+    for _ = 1, max_pages or GREADER_MAX_PAGES do
         local params = {
             n = tostring(GREADER_PAGE_SIZE),
             r = "d",
@@ -1148,6 +1195,112 @@ function AlfaFeedSync:_flush_read_marks()
     return #ids
 end
 
+function AlfaFeedSync:_find_existing_article(incoming)
+    local cache = self.cache or {}
+    local key = self:articleKey(incoming)
+    if key ~= nil then
+        for _, existing in ipairs(cache) do
+            if self:articleKey(existing) == key then
+                return existing
+            end
+        end
+    end
+    local nkey = normalize_url_key(incoming.url)
+    if nkey ~= "" then
+        local found, count = nil, 0
+        for _, existing in ipairs(cache) do
+            if normalize_url_key(existing.url) == nkey then
+                found = existing
+                count = count + 1
+            end
+        end
+        if count == 1 then
+            return found
+        end
+    end
+    return nil
+end
+
+function AlfaFeedSync:_assign_server_ids(parsed_items)
+    local by_exact, exact_counts = {}, {}
+    local by_norm, norm_counts = {}, {}
+    for _, parsed in ipairs(parsed_items or {}) do
+        if parsed.url and parsed.server_id then
+            by_exact[parsed.url] = parsed.server_id
+            exact_counts[parsed.url] = (exact_counts[parsed.url] or 0) + 1
+            local nkey = normalize_url_key(parsed.url)
+            by_norm[nkey] = parsed.server_id
+            norm_counts[nkey] = (norm_counts[nkey] or 0) + 1
+        end
+    end
+    local assigned = 0
+    for _, article in ipairs(self.cache or {}) do
+        if not article.server_id and article.url then
+            local sid = nil
+            if exact_counts[article.url] == 1 then
+                sid = by_exact[article.url]
+            else
+                local nkey = normalize_url_key(article.url)
+                if norm_counts[nkey] == 1 then
+                    sid = by_norm[nkey]
+                end
+            end
+            if sid then
+                article.server_id = sid
+                assigned = assigned + 1
+            end
+        end
+    end
+    return assigned
+end
+
+function AlfaFeedSync:_targeted_heal_streams(remaining)
+    local streams, seen = {}, {}
+    local function add_stream(sid)
+        if sid and sid ~= "" and not seen[sid] then
+            seen[sid] = true
+            table.insert(streams, sid)
+        end
+    end
+    local function normalized_host(url)
+        return (normalize_url_key(url):match("^([^/]*)") or "")
+    end
+    local function matches(article, name, stream_url)
+        if name and name ~= "" and article.source and name == article.source then
+            return true
+        end
+        local shost = normalized_host(stream_url)
+        if shost ~= "" and shost == normalized_host(article.url) then
+            return true
+        end
+        return false
+    end
+    for _, source in ipairs(self.sources or {}) do
+        if source.transport == "account" and source.server_id and source.server_id ~= "" then
+            for _, article in ipairs(remaining) do
+                if matches(article, source.name, source.url) then
+                    add_stream(source.server_id)
+                    break
+                end
+            end
+        end
+    end
+    local subs, subs_err = self:_greader_subscriptions()
+    if subs then
+        for _, sub in ipairs(subs) do
+            if sub.id then
+                for _, article in ipairs(remaining) do
+                    if matches(article, sub.title, sub.html_url) then
+                        add_stream(sub.id)
+                        break
+                    end
+                end
+            end
+        end
+    end
+    return streams, subs_err
+end
+
 function AlfaFeedSync:sync_read_state(export_dir)
     local marks_sent, marks_err = self:_flush_read_marks()
     if not marks_sent then marks_sent = 0 end
@@ -1175,19 +1328,40 @@ function AlfaFeedSync:sync_read_state(export_dir)
     if needs_heal then
         local raw, raw_err = self:_greader_stream_contents("user/-/state/com.google/reading-list")
         if raw then
-            local by_url = {}
-            for _, parsed in ipairs(self:_greader_parse_stream_items({ items = raw }, "heal")) do
-                if parsed.url and parsed.server_id then
-                    by_url[parsed.url] = parsed.server_id
-                end
-            end
-            for _, article in ipairs(self.cache) do
-                if not article.server_id and article.url and by_url[article.url] then
-                    article.server_id = by_url[article.url]
-                end
-            end
+            self:_assign_server_ids(self:_greader_parse_stream_items({ items = raw }, "heal"))
         elseif not read_ids_error then
             read_ids_error = raw_err
+        end
+        local remaining = {}
+        for _, article in ipairs(self.cache or {}) do
+            if not article.server_id and article.url then
+                table.insert(remaining, article)
+            end
+        end
+        if #remaining > 0 and self:_greader_account() then
+            local streams, subs_err = self:_targeted_heal_streams(remaining)
+            if subs_err and not read_ids_error then
+                read_ids_error = subs_err
+            end
+            for _, stream_id in ipairs(streams) do
+                local still_remaining = false
+                for _, article in ipairs(self.cache or {}) do
+                    if not article.server_id and article.url then
+                        still_remaining = true
+                        break
+                    end
+                end
+                if not still_remaining then
+                    break
+                end
+                local traw, traw_err = self:_greader_stream_contents(stream_id, math.huge)
+                if traw then
+                    self:_assign_server_ids(
+                        self:_greader_parse_stream_items({ items = traw }, "heal-targeted"))
+                elseif not read_ids_error then
+                    read_ids_error = traw_err
+                end
+            end
         end
     end
     local read_paths = {}
@@ -1422,7 +1596,21 @@ end
 function AlfaFeedSync:storeArticle(article)
     self:normalize_article(article)
     local key = self:articleKey(article)
-    if key == nil or self.cache_keys[key] then
+    if key == nil then
+        return false
+    end
+    if self.cache_keys[key] then
+        local existing = self:_find_existing_article(article)
+        if existing and not existing.server_id and article.server_id then
+            existing.server_id = article.server_id
+        end
+        return false
+    end
+    local existing = self:_find_existing_article(article)
+    if existing then
+        if not existing.server_id and article.server_id then
+            existing.server_id = article.server_id
+        end
         return false
     end
     self.cache_keys[key] = true
