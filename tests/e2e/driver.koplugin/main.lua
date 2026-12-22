@@ -61,7 +61,7 @@ function E2EDriver:runScenario()
     end
     local ok, err = pcall(function()
         local config = dofile(self.path .. "/e2e_config.lua")
-        if config.scenario == "picker_add" or config.scenario == "chooser_server" or config.scenario == "form_keyboard" or config.scenario == "pagination_footer" or config.scenario == "filter_scroll" or config.scenario == "picker_wait" or config.scenario == "summary_ok" or config.scenario == "account_sync" or config.scenario == "opml_import" or config.scenario == "invalid_url" or config.scenario == "password_dialog" or config.scenario == "server_reach" or config.scenario == "test_conn" or config.scenario == "auth_fallback" or config.scenario == "picker_pages" or config.scenario == "picker_multi" or config.scenario == "sync_failures" or config.scenario == "home_relocate1" then
+        if config.scenario == "picker_add" or config.scenario == "chooser_server" or config.scenario == "form_keyboard" or config.scenario == "pagination_footer" or config.scenario == "filter_scroll" or config.scenario == "picker_wait" or config.scenario == "summary_ok" or config.scenario == "account_sync" or config.scenario == "opml_import" or config.scenario == "invalid_url" or config.scenario == "password_dialog" or config.scenario == "server_reach" or config.scenario == "test_conn" or config.scenario == "auth_fallback" or config.scenario == "picker_pages" or config.scenario == "picker_multi" or config.scenario == "sync_failures" or config.scenario == "home_relocate1" or config.scenario == "order_by" or config.scenario == "diag_back" then
             local okf, errf = pcall(function()
                 if config.scenario == "picker_add" then
                     self:runPickerAddScenario(config, lines, finish)
@@ -73,6 +73,10 @@ function E2EDriver:runScenario()
                     self:runPaginationFooterScenario(config, lines, finish)
                 elseif config.scenario == "home_relocate1" then
                     self:runHomeRelocate1Scenario(config, lines, finish)
+                elseif config.scenario == "order_by" then
+                    self:runOrderByScenario(config, lines, finish)
+                elseif config.scenario == "diag_back" then
+                    self:runDiagBackScenario(config, lines, finish)
                 elseif config.scenario == "picker_wait" then
                     self:runPickerWaitScenario(config, lines)
                 elseif config.scenario == "summary_ok" then
@@ -587,9 +591,345 @@ function E2EDriver:runHomeRelocate1Scenario(config, lines, finish)
     end)
 end
 
-function E2EDriver:runFilterScrollScenario(config, lines, finish)
+function E2EDriver:runOrderByScenario(config, lines, finish)
+    local UIManager = require("ui/uimanager")
+    local Screen = require("device").screen
+    local Blitbuffer = require("ffi/blitbuffer")
+    local main_chunk = assert(loadfile(self.path .. "/../alfafeed.koplugin/main.lua"))
+    local AlfaFeed = main_chunk()
+    local inst = setmetatable({}, { __index = AlfaFeed })
+    inst.path = self.path .. "/../alfafeed.koplugin"
+    inst.ui = self.ui
+    inst.news_dir = config.news_dir
+    inst.view_mode = "list"
+    inst.active_filter = nil
+    inst.category_map = { by_source = {}, categories = {} }
+    inst.nav_stack = {}
+    inst.screen_widget = nil
+    inst.eoa_dialog = nil
+    inst.settings = {
+        data = {},
+        readSetting = function(self, key) return self.data[key] end,
+        saveSetting = function(self, key, value) self.data[key] = value end,
+        flush = function() end,
+    }
+    local fixture = {
+        { dir = "FeedB", name = "banana.epub", mtime = 5000 },
+        { dir = "FeedB", name = "apple.epub", mtime = 3000 },
+        { dir = "FeedA", name = "cherry.epub", mtime = 4000 },
+    }
+    for _, f in ipairs(fixture) do
+        os.execute("mkdir -p " .. config.news_dir .. "/" .. f.dir)
+        local p = config.news_dir .. "/" .. f.dir .. "/" .. f.name
+        local fh = io.open(p, "w")
+        fh:write("x")
+        fh:close()
+        os.execute("touch -d @" .. f.mtime .. " " .. p)
+    end
+    inst:showAllArticles()
+    local function find_row(root, label)
+        local seen = {}
+        local function subtree_has_text(node, seen2)
+            if type(node) ~= "table" or seen2[node] then
+                return false
+            end
+            seen2[node] = true
+            if node.text == label then
+                return true
+            end
+            for key, child in pairs(node) do
+                if key ~= "show_parent" and key ~= "ui" and type(child) == "table" and subtree_has_text(child, seen2) then
+                    return true
+                end
+            end
+            return false
+        end
+        local function walk(node)
+            if type(node) ~= "table" or seen[node] then
+                return nil
+            end
+            seen[node] = true
+            if type(node.onTap) == "function" and subtree_has_text(node, {}) then
+                return node
+            end
+            for key, child in pairs(node) do
+                if key ~= "show_parent" and key ~= "ui" and type(child) == "table" then
+                    local found = walk(child)
+                    if found then
+                        return found
+                    end
+                end
+            end
+            return nil
+        end
+        return walk(root)
+    end
+    local function find_icon_button(root, icon_name)
+        local seen = {}
+        local function walk(node)
+            if type(node) ~= "table" or seen[node] then
+                return nil
+            end
+            seen[node] = true
+            if node.icon == icon_name and type(node.callback) == "function"
+                and node.dimen and node.dimen.y < Screen:scaleBySize(200) then
+                return node
+            end
+            for key, child in pairs(node) do
+                if key ~= "show_parent" and key ~= "ui" and type(child) == "table" then
+                    local found = walk(child)
+                    if found then
+                        return found
+                    end
+                end
+            end
+            return nil
+        end
+        return walk(root)
+    end
+    local steps = {}
+    local function run_next()
+        local fn = table.remove(steps, 1)
+        if not fn then
+            finish(true)
+            return
+        end
+        UIManager:scheduleIn(1, function()
+            local ok, err = pcall(fn)
+            if not ok then
+                finish(false, err)
+                return
+            end
+            run_next()
+        end)
+    end
+    inst:openViewFilterDialog()
+    table.insert(steps, function()
+        local dialog = inst._filter_dialog
+        local bg = dialog and dialog[1]
+        table.insert(lines, "order_section_found=" .. tostring(
+            dialog ~= nil and find_row(dialog, "Order by") ~= nil))
+        table.insert(lines, "view_section_found=" .. tostring(
+            dialog ~= nil and find_row(dialog, "View") ~= nil))
+        table.insert(lines, "filters_bg_full=" .. tostring(
+            bg ~= nil and bg.height == Screen:getHeight() and bg.background == Blitbuffer.COLOR_WHITE))
+        local entry = dialog and find_row(dialog, "Order by")
+        if not entry or type(entry.on_tap) ~= "function" then
+            error("order by entry not found")
+        end
+        entry.on_tap()
+    end)
+    table.insert(steps, function()
+        local screenshot_path = os.getenv("ALFAFEED_SCREENSHOT")
+        if screenshot_path then
+            require("device").screen:shot(screenshot_path)
+        end
+        local option_screen = inst._option_screen
+        local random_row = option_screen and find_row(option_screen, "Random")
+        table.insert(lines, "random_default_selected=" .. tostring(
+            random_row ~= nil and random_row.right_icon == "check"))
+        local name_row = option_screen and find_row(option_screen, "Name")
+        if not name_row or type(name_row.on_tap) ~= "function" then
+            error("name order row not found")
+        end
+        name_row.on_tap()
+    end)
+    table.insert(steps, function()
+        table.insert(lines, "stays_on_option_screen=" .. tostring(inst._option_screen ~= nil))
+        table.insert(lines, "name_applied=" .. tostring(inst.order_by == "name"))
+        table.insert(lines, "order_persisted=" .. tostring(inst.settings.data.order_by == "name"))
+        local back_btn = find_icon_button(inst._option_screen, "chevron.left")
+        if not back_btn then
+            error("option back button not found")
+        end
+        back_btn.callback()
+    end)
+    table.insert(steps, function()
+        table.insert(lines, "back_at_main_after_back=" .. tostring(
+            inst._option_screen == nil and inst.filters_widget ~= nil))
+        local close_btn = find_icon_button(inst.filters_widget, "close")
+        if not close_btn then
+            error("filters close button not found")
+        end
+        close_btn.callback()
+    end)
+    table.insert(steps, function()
+        local titles = {}
+        for _, item in ipairs(inst.screen_widget.items or {}) do
+            table.insert(titles, item.title)
+        end
+        table.insert(lines, "list_sorted_name=" .. tostring(table.concat(titles, ",") == "apple,banana,cherry"))
+        inst:openViewFilterDialog()
+    end)
+    table.insert(steps, function()
+        local entry = inst._filter_dialog and find_row(inst._filter_dialog, "Order by")
+        if entry and type(entry.on_tap) == "function" then
+            entry.on_tap()
+        end
+    end)
+    table.insert(steps, function()
+        local row = inst._option_screen and find_row(inst._option_screen, "Name")
+        table.insert(lines, "name_selected_after_reopen=" .. tostring(
+            row ~= nil and row.right_icon == "check"))
+    end)
+    table.insert(steps, function()
+        local close_btn = find_icon_button(inst._option_screen, "close")
+        if not close_btn then
+            error("option close button not found")
+        end
+        close_btn.callback()
+    end)
+    table.insert(steps, function()
+        table.insert(lines, "close_home_from_option=" .. tostring(
+            inst._option_screen == nil and inst.filters_widget == nil and inst.screen_widget ~= nil))
+    end)
+    run_next()
+end
+
+function E2EDriver:runDiagBackScenario(config, lines, finish)
     local UIManager = require("ui/uimanager")
     local Geom = require("ui/geometry")
+    local Event = require("ui/event")
+    local main_chunk = assert(loadfile(self.path .. "/../alfafeed.koplugin/main.lua"))
+    local AlfaFeed = main_chunk()
+    local inst = setmetatable({}, { __index = AlfaFeed })
+    inst.path = self.path .. "/../alfafeed.koplugin"
+    inst.ui = self.ui
+    inst.news_dir = config.news_dir
+    inst.view_mode = "list"
+    inst.active_filter = nil
+    inst.category_map = { by_source = {}, categories = {} }
+    inst.nav_stack = {}
+    inst.screen_widget = nil
+    inst.eoa_dialog = nil
+    inst.settings = {
+        data = {},
+        readSetting = function(self, key) return self.data[key] end,
+        saveSetting = function(self, key, value) self.data[key] = value end,
+        flush = function() end,
+    }
+    inst.listSources = function()
+        local out = {}
+        for i = 1, 6 do
+            table.insert(out, { name = "src" .. i })
+        end
+        return out
+    end
+    local function stack_flags()
+        local flags = ""
+        for _, entry in ipairs(UIManager._window_stack or {}) do
+            local w = entry.widget or entry
+            if w == inst._option_screen then
+                flags = flags .. "O"
+            elseif w == inst.filters_widget then
+                flags = flags .. "F"
+            elseif w == inst.screen_widget then
+                flags = flags .. "L"
+            else
+                flags = flags .. "."
+            end
+        end
+        return flags
+    end
+    local function find_node(root, pred)
+        local seen = {}
+        local function walk(node)
+            if type(node) ~= "table" or seen[node] then
+                return nil
+            end
+            seen[node] = true
+            if pred(node) then
+                return node
+            end
+            for key, child in pairs(node) do
+                if key ~= "show_parent" and key ~= "ui" and type(child) == "table" then
+                    local found = walk(child)
+                    if found then
+                        return found
+                    end
+                end
+            end
+            return nil
+        end
+        return walk(root)
+    end
+    local function tap_node(node)
+        local cx = node.dimen.x + math.floor(node.dimen.w / 2)
+        local cy = node.dimen.y + math.floor(node.dimen.h / 2)
+        UIManager:sendEvent(Event:new("Gesture", { ges = "tap", pos = Geom:new{ x = cx, y = cy } }))
+    end
+    inst:showAllArticles()
+    inst:openViewFilterDialog()
+    local steps = {}
+    local function run_next()
+        local fn = table.remove(steps, 1)
+        if not fn then
+            finish(true)
+            return
+        end
+        UIManager:scheduleIn(1, function()
+            local ok, err = pcall(fn)
+            if not ok then
+                finish(false, err)
+                return
+            end
+            run_next()
+        end)
+    end
+    table.insert(steps, function()
+        table.insert(lines, "stack_main=" .. stack_flags())
+        local entry = find_node(inst.filters_widget, function(node)
+            return node.title == "Feed filtering" and type(node.onTap) == "function"
+        end)
+        if not entry then
+            error("feed entry not found")
+        end
+        entry.on_tap()
+    end)
+    table.insert(steps, function()
+        table.insert(lines, "stack_after_entry=" .. stack_flags())
+        local row = find_node(inst._option_screen, function(node)
+            return node.title == "src3" and type(node.onTap) == "function"
+        end)
+        table.insert(lines, "feed_row_found=" .. tostring(row ~= nil))
+        if not row then
+            error("src3 row not found")
+        end
+        table.insert(lines, "feed_row_dimen=" .. tostring(row.dimen.x) .. "," .. tostring(row.dimen.y))
+        tap_node(row)
+    end)
+    table.insert(steps, function()
+        table.insert(lines, "after_feed_tap_active=" .. tostring(inst.active_filter and inst.active_filter.value))
+        table.insert(lines, "stack_after_feed_tap=" .. stack_flags())
+        local chevron = find_node(inst._option_screen, function(node)
+            return node.icon == "chevron.left" and node.dimen ~= nil
+        end)
+        table.insert(lines, "chevron_found=" .. tostring(chevron ~= nil))
+        if not chevron then
+            error("back chevron not found")
+        end
+        tap_node(chevron)
+    end)
+    table.insert(steps, function()
+        table.insert(lines, "stack_after_back1=" .. stack_flags())
+        table.insert(lines, "option_after_back1=" .. tostring(inst._option_screen ~= nil))
+        local chevron = inst._option_screen and find_node(inst._option_screen, function(node)
+            return node.icon == "chevron.left" and node.dimen ~= nil
+        end)
+        if chevron then
+            tap_node(chevron)
+        end
+    end)
+    table.insert(steps, function()
+        table.insert(lines, "stack_after_back2=" .. stack_flags())
+        table.insert(lines, "option_after_back2=" .. tostring(inst._option_screen ~= nil))
+        table.insert(lines, "filters_after_back2=" .. tostring(inst.filters_widget ~= nil))
+    end)
+    run_next()
+end
+
+function E2EDriver:runFilterScrollScenario(config, lines, finish)
+    local UIManager = require("ui/uimanager")
     local Screen = require("device").screen
     local main_chunk = assert(loadfile(self.path .. "/../alfafeed.koplugin/main.lua"))
     local AlfaFeed = main_chunk()
@@ -599,11 +939,16 @@ function E2EDriver:runFilterScrollScenario(config, lines, finish)
     inst.news_dir = config.news_dir
     inst.view_mode = "list"
     inst.active_filter = nil
-    local by_source = {}
-    for i = 1, 20 do
-        by_source["s" .. i] = "Cat" .. i
-    end
-    inst.category_map = { by_source = by_source, categories = {} }
+    inst.category_map = { by_source = {}, categories = {} }
+    inst.nav_stack = {}
+    inst.screen_widget = nil
+    inst.eoa_dialog = nil
+    inst.settings = {
+        data = {},
+        readSetting = function(self, key) return self.data[key] end,
+        saveSetting = function(self, key, value) self.data[key] = value end,
+        flush = function() end,
+    }
     inst.listSources = function()
         local out = {}
         for i = 1, 20 do
@@ -611,394 +956,129 @@ function E2EDriver:runFilterScrollScenario(config, lines, finish)
         end
         return out
     end
-    inst.nav_stack = {}
-    inst.screen_widget = nil
-    inst.eoa_dialog = nil
+    inst:showAllArticles()
     inst:openViewFilterDialog()
-    UIManager:scheduleIn(1, function()
-        local ok, err = pcall(function()
-            local function find_row(root, label)
-                local seen = {}
-                local function subtree_has_text(node, seen2)
-                    if type(node) ~= "table" or seen2[node] then
-                        return false
-                    end
-                    seen2[node] = true
-                    if node.text == label then
-                        return true
-                    end
-                    for _, child in pairs(node) do
-                        if type(child) == "table" and subtree_has_text(child, seen2) then
-                            return true
-                        end
-                    end
-                    return false
-                end
-                local function walk(node)
-                    if type(node) ~= "table" or seen[node] then
-                        return nil
-                    end
-                    seen[node] = true
-                    if type(node.onTap) == "function" and subtree_has_text(node, {}) then
-                        return node
-                    end
-                    for _, child in pairs(node) do
-                        if type(child) == "table" then
-                            local found = walk(child)
-                            if found then
-                                return found
-                            end
-                        end
-                    end
-                    return nil
-                end
-                return walk(root)
-            end
-            local dialog = nil
-            local header = nil
-            for i = #UIManager._window_stack, 1, -1 do
-                local widget = UIManager._window_stack[i].widget or UIManager._window_stack[i]
-                local found = find_row(widget, "Source folders")
-                if found then
-                    dialog = widget
-                    header = found
-                    break
-                end
-            end
-            table.insert(lines, "header_found=" .. tostring(header ~= nil))
-            if not header then
-                error("categories header not found")
-            end
-            header.onTap()
-            UIManager:scheduleIn(1, function()
-                local ok2, err2 = pcall(function()
-                    local picker = nil
-                    for idx_ = #UIManager._window_stack, 1, -1 do
-                        local w = UIManager._window_stack[idx_].widget or UIManager._window_stack[idx_]
-                        if w and w._alfafeed_picker_dialog then
-                            picker = w
-                            break
-                        end
-                    end
-                    table.insert(lines, "picker_found=" .. tostring(picker ~= nil and picker ~= dialog))
-                    table.insert(lines, "picker_marker=" .. tostring(picker and picker._alfafeed_picker_dialog))
-                    local stack_flags = ""
-                    for idx_, entry in ipairs(UIManager._window_stack) do
-                        local w = entry.widget or entry
-                        local flag = "-"
-                        if w and w._alfafeed_filter_dialog then
-                            flag = "F"
-                        elseif w and w._alfafeed_picker_dialog then
-                            flag = "P"
-                        elseif w and w._modal_dialog then
-                            flag = "B"
-                        end
-                        stack_flags = stack_flags .. flag
-                    end
-                    table.insert(lines, "stack_flags=" .. stack_flags)
-                    table.insert(lines, "stack_size=" .. tostring(#UIManager._window_stack))
-                    table.insert(lines, "search_found=" .. tostring(picker ~= nil and find_row(picker, "Search") ~= nil))
-                    table.insert(lines, "back_found=" .. tostring(picker ~= nil and find_row(picker, "Back") ~= nil))
-                    table.insert(lines, "page1_first=" .. tostring(picker ~= nil and find_row(picker, "src1") ~= nil))
-                    table.insert(lines, "page1_sixth_absent=" .. tostring(picker ~= nil and find_row(picker, "src6") == nil))
-                    local next_btn = picker and find_row(picker, "Next")
-                    if not next_btn then
-                        error("next page button not found")
-                    end
-                    next_btn.onTap()
-                    local picker2 = nil
-                    for idx_ = #UIManager._window_stack, 1, -1 do
-                        local w = UIManager._window_stack[idx_].widget or UIManager._window_stack[idx_]
-                        if w and w._alfafeed_picker_dialog then
-                            picker2 = w
-                            break
-                        end
-                    end
-                    table.insert(lines, "page2_sixth=" .. tostring(picker2 ~= nil and find_row(picker2, "src6") ~= nil))
-                    table.insert(lines, "page2_first_absent=" .. tostring(picker2 ~= nil and find_row(picker2, "src1") == nil))
-                    local picker_count2 = 0
-                    for idx_ = #UIManager._window_stack, 1, -1 do
-                        local w = UIManager._window_stack[idx_].widget or UIManager._window_stack[idx_]
-                        if w and w._alfafeed_picker_dialog then
-                            picker_count2 = picker_count2 + 1
-                        end
-                    end
-                    table.insert(lines, "picker_count_page2=" .. tostring(picker_count2))
-                    local prev_btn = picker2 and find_row(picker2, "Prev")
-                    if not prev_btn then
-                        error("prev page button not found")
-                    end
-                    prev_btn.onTap()
-                    local picker3 = nil
-                    for idx_ = #UIManager._window_stack, 1, -1 do
-                        local w = UIManager._window_stack[idx_].widget or UIManager._window_stack[idx_]
-                        if w and w._alfafeed_picker_dialog then
-                            picker3 = w
-                            break
-                        end
-                    end
-                    table.insert(lines, "page1_back=" .. tostring(picker3 ~= nil and find_row(picker3, "src1") ~= nil))
-                    local back_btn = picker3 and find_row(picker3, "Back")
-                    table.insert(lines, "back_tap_found=" .. tostring(back_btn ~= nil))
-                    if back_btn then
-                        back_btn.onTap()
-                    end
-                    local picker_after_back = 0
-                    for idx_ = #UIManager._window_stack, 1, -1 do
-                        local w = UIManager._window_stack[idx_].widget or UIManager._window_stack[idx_]
-                        if w and w._alfafeed_picker_dialog then
-                            picker_after_back = picker_after_back + 1
-                        end
-                    end
-                    table.insert(lines, "picker_count_after_back=" .. tostring(picker_after_back))
-                    local header_again = find_row(dialog, "Source folders")
-                    if header_again then
-                        header_again.onTap()
-                    end
-                    table.insert(lines, "picker_reopened=" .. tostring(header_again ~= nil))
-                    inst:openViewFilterDialog()
-                    UIManager:scheduleIn(1, function()
-                        local ok3, err3 = pcall(function()
-                            local picker4 = nil
-                            local picker_count_before = 0
-                            for idx_ = #UIManager._window_stack, 1, -1 do
-                                local w = UIManager._window_stack[idx_].widget or UIManager._window_stack[idx_]
-                                if w and w._alfafeed_picker_dialog then
-                                    picker_count_before = picker_count_before + 1
-                                    picker4 = picker4 or w
-                                end
-                            end
-                            table.insert(lines, "picker_count_before_gesture=" .. tostring(picker_count_before))
-                            for idx_ = #UIManager._window_stack, 1, -1 do
-                                local w = UIManager._window_stack[idx_].widget or UIManager._window_stack[idx_]
-                                if picker4 and w == picker4 then
-                                    break
-                                end
-                                if w and w ~= picker4 then
-                                    UIManager:close(w)
-                                end
-                            end
-                            local stack_dump = ""
-                            for idx_ = 1, #UIManager._window_stack do
-                                local w = UIManager._window_stack[idx_].widget or UIManager._window_stack[idx_]
-                                local flag = "."
-                                if w and w._alfafeed_filter_dialog then
-                                    flag = "F"
-                                elseif w and w._alfafeed_picker_dialog then
-                                    flag = "P"
-                                elseif w and w._modal_dialog then
-                                    flag = "B"
-                                elseif w and w.toast then
-                                    flag = "T"
-                                end
-                                if w and w.modal then
-                                    flag = flag .. "M"
-                                end
-                                stack_dump = stack_dump .. flag .. ","
-                            end
-                            table.insert(lines, "stack_at_gesture=" .. stack_dump)
-                            local top_w = UIManager._window_stack[#UIManager._window_stack]
-                            top_w = top_w and (top_w.widget or top_w)
-                            table.insert(lines, "top_name=" .. tostring(top_w and top_w.name))
-                            table.insert(lines, "top_id=" .. tostring(top_w and top_w.id))
-                            table.insert(lines, "top_toast=" .. tostring(top_w and top_w.toast))
-                            table.insert(lines, "top_always=" .. tostring(top_w and top_w.is_always_active))
-                            table.insert(lines, "top_has_ongesture=" .. tostring(top_w ~= nil and top_w.onGesture ~= nil))
-                            table.insert(lines, "top_text=" .. tostring(top_w and top_w.text))
-                            local top_keys = {}
-                            if top_w then
-                                for k in pairs(top_w) do
-                                    table.insert(top_keys, tostring(k))
-                                end
-                            end
-                            table.sort(top_keys)
-                            table.insert(lines, "top_keys=" .. table.concat(top_keys, ","))
-                            local gesture_back = picker4 and find_row(picker4, "Back")
-                            local function count_pickers()
-                                local n = 0
-                                for idx_ = #UIManager._window_stack, 1, -1 do
-                                    local w = UIManager._window_stack[idx_].widget or UIManager._window_stack[idx_]
-                                    if w and w._alfafeed_picker_dialog then
-                                        n = n + 1
-                                    end
-                                end
-                                return n
-                            end
-                            local function tap_at(widget, bx, by)
-                                local Event = require("ui/event")
-                                return xpcall(function()
-                                    widget:handleEvent(Event:new("Gesture", { ges = "tap", pos = Geom:new{ x = bx, y = by } }))
-                                end, debug.traceback)
-                            end
-                            if gesture_back and gesture_back.dimen then
-                                local bx = gesture_back.dimen.x + gesture_back.dimen.w / 2
-                                local by = gesture_back.dimen.y + gesture_back.dimen.h / 2
-                                table.insert(lines, "gesture_back_pos=" .. tostring(bx) .. "," .. tostring(by))
-                                local header_hg = picker4 and picker4[1] and picker4[1][1] and picker4[1][1][1] and picker4[1][1][1][1]
-                                table.insert(lines, "hg_child_is_back=" .. tostring(header_hg ~= nil and header_hg[1] == gesture_back))
-                                if count_pickers() > 0 then
-                                    local Event = require("ui/event")
-                                    local ok_g, err_g = xpcall(function()
-                                        UIManager:sendEvent(Event:new("Gesture", { ges = "tap", pos = Geom:new{ x = bx, y = by } }))
-                                    end, debug.traceback)
-                                    table.insert(lines, "sendevent_err=" .. tostring(ok_g and "nil" or err_g))
-                                    table.insert(lines, "sendevent_count=" .. tostring(count_pickers()))
-                                end
-                                local levels = {
-                                    { "picker_dialog", picker4 },
-                                    { "frame_vg", picker4 and picker4[1] and picker4[1][1] and picker4[1][1][1] },
-                                    { "header_hg", header_hg },
-                                    { "back_btn", gesture_back },
-                                }
-                                for _, level in ipairs(levels) do
-                                    if count_pickers() > 0 and level[2] then
-                                        local ok_l, err_l = tap_at(level[2], bx, by)
-                                        table.insert(lines, "level_" .. level[1] .. "_err=" .. tostring(ok_l and "nil" or err_l))
-                                        table.insert(lines, "level_" .. level[1] .. "_count=" .. tostring(count_pickers()))
-                                    end
-                                end
-                            end
-                            local picker_count_after = count_pickers()
-                            table.insert(lines, "picker_count_after_gesture=" .. tostring(picker_count_after))
-                            if picker_count_after > 0 and gesture_back then
-                                local ok_d, err_d = xpcall(function()
-                                    gesture_back:onGesture({ ges = "tap", pos = Geom:new{ x = gesture_back.dimen.x + gesture_back.dimen.w / 2, y = gesture_back.dimen.y + gesture_back.dimen.h / 2 } })
-                                end, debug.traceback)
-                                table.insert(lines, "direct_gesture_err=" .. tostring(ok_d and err_d or "nil"))
-                                local picker_count_direct = 0
-                            for idx_ = #UIManager._window_stack, 1, -1 do
-                                local w = UIManager._window_stack[idx_].widget or UIManager._window_stack[idx_]
-                                if w and w._alfafeed_picker_dialog then
-                                    picker_count_direct = picker_count_direct + 1
-                                end
-                                end
-                                table.insert(lines, "picker_count_after_direct=" .. tostring(picker_count_direct))
-                            end
-                            local dialog_count = 0
-                            for _, entry in ipairs(UIManager._window_stack) do
-                                local widget = entry.widget or entry
-                                if widget._modal_dialog then
-                                    widget = nil
-                                end
-                                local seen_count = {}
-                                local function has_title(node)
-                                    if type(node) ~= "table" or seen_count[node] then
-                                        return false
-                                    end
-                                    seen_count[node] = true
-                                    if node.text == "View & filters" then
-                                        return true
-                                    end
-                                    for _, child in pairs(node) do
-                                        if type(child) == "table" and has_title(child) then
-                                            return true
-                                        end
-                                    end
-                                    return false
-                                end
-                                if has_title(widget) then
-                                    dialog_count = dialog_count + 1
-                                end
-                            end
-                            table.insert(lines, "dialog_count=" .. tostring(dialog_count))
-                            table.insert(lines, "filter_flag=" .. tostring(inst._filter_dialog ~= nil))
-                            local screenshot_path = os.getenv("ALFAFEED_SCREENSHOT")
-                            if screenshot_path then
-                                require("device").screen:shot(screenshot_path)
-                            end
-                        end)
-                        finish(ok3, err3)
-                    end)
-                end)
-                if not ok2 then
-                    finish(ok2, err2)
-                end
-            end)
-        end)
-        if not ok then
-            finish(ok, err)
-        end
-    end)
-end
-
-function E2EDriver:runPickerWaitScenario(config, lines)
-    local UIManager = require("ui/uimanager")
-    local main_chunk = assert(loadfile(self.path .. "/../alfafeed.koplugin/main.lua"))
-    local AlfaFeed = main_chunk()
-    local inst = setmetatable({}, { __index = AlfaFeed })
-    inst.path = self.path .. "/../alfafeed.koplugin"
-    inst.ui = self.ui
-    inst.news_dir = config.news_dir
-    inst.view_mode = "list"
-    inst.active_filter = nil
-    local by_source = {}
-    for i = 1, 20 do
-        by_source["s" .. i] = "Cat" .. i
-    end
-    inst.category_map = { by_source = by_source, categories = {} }
-    inst.listSources = function()
-        local out = {}
-        for i = 1, 20 do
-            table.insert(out, { name = "src" .. i })
-        end
-        return out
-    end
-    inst.nav_stack = {}
-    inst.screen_widget = nil
-    inst.eoa_dialog = nil
-    inst:openViewFilterDialog()
-    UIManager:scheduleIn(2, function()
-        local function find_tap(root, label)
-            local seen = {}
-            local function has_text(node, seen2)
-                if type(node) ~= "table" or seen2[node] then
-                    return false
-                end
-                seen2[node] = true
-                if node.text == label then
-                    return true
-                end
-                for _, child in pairs(node) do
-                    if type(child) == "table" and has_text(child, seen2) then
-                        return true
-                    end
-                end
+    local function find_row(root, label)
+        local seen = {}
+        local function subtree_has_text(node, seen2)
+            if type(node) ~= "table" or seen2[node] then
                 return false
             end
-            local function walk(node)
-                if type(node) ~= "table" or seen[node] then
-                    return nil
+            seen2[node] = true
+            if node.text == label then
+                return true
+            end
+            for key, child in pairs(node) do
+                if key ~= "show_parent" and key ~= "ui" and type(child) == "table" and subtree_has_text(child, seen2) then
+                    return true
                 end
-                seen[node] = true
-                if type(node.onTap) == "function" and has_text(node, {}) then
-                    return node
-                end
-                for _, child in pairs(node) do
-                    if type(child) == "table" then
-                        local found = walk(child)
-                        if found then
-                            return found
-                        end
-                    end
-                end
+            end
+            return false
+        end
+        local function walk(node)
+            if type(node) ~= "table" or seen[node] then
                 return nil
             end
-            return walk(root)
-        end
-        local header = nil
-        local stack = UIManager._window_stack or {}
-        for idx_ = #stack, 1, -1 do
-            local w = stack[idx_].widget or stack[idx_]
-            header = find_tap(w, "Source folders")
-            if header then
-                break
+            seen[node] = true
+            if type(node.onTap) == "function" and subtree_has_text(node, {}) then
+                return node
             end
+            for key, child in pairs(node) do
+                if key ~= "show_parent" and key ~= "ui" and type(child) == "table" then
+                    local found = walk(child)
+                    if found then
+                        return found
+                    end
+                end
+            end
+            return nil
         end
-        if header then
-            header.onTap()
+        return walk(root)
+    end
+    local function find_icon_button(root, icon_name)
+        local seen = {}
+        local function walk(node)
+            if type(node) ~= "table" or seen[node] then
+                return nil
+            end
+            seen[node] = true
+            if node.icon == icon_name and type(node.callback) == "function"
+                and node.dimen and node.dimen.y < Screen:scaleBySize(200) then
+                return node
+            end
+            for key, child in pairs(node) do
+                if key ~= "show_parent" and key ~= "ui" and type(child) == "table" then
+                    local found = walk(child)
+                    if found then
+                        return found
+                    end
+                end
+            end
+            return nil
         end
-        self:writeResult({ "picker_wait_ready=true", "header_found=" .. tostring(header ~= nil) })
+        return walk(root)
+    end
+    local steps = {}
+    local function run_next()
+        local fn = table.remove(steps, 1)
+        if not fn then
+            finish(true)
+            return
+        end
+        UIManager:scheduleIn(1, function()
+            local ok, err = pcall(fn)
+            if not ok then
+                finish(false, err)
+                return
+            end
+            run_next()
+        end)
+    end
+    table.insert(steps, function()
+        local dialog = inst._filter_dialog
+        table.insert(lines, "header_found=" .. tostring(dialog ~= nil and find_row(dialog, "Feed filtering") ~= nil))
+        local entry = dialog and find_row(dialog, "Feed filtering")
+        if not entry or type(entry.on_tap) ~= "function" then
+            error("feed filtering entry not found")
+        end
+        entry.on_tap()
     end)
+    table.insert(steps, function()
+        local option_screen = inst._option_screen
+        table.insert(lines, "feed_first_row=" .. tostring(option_screen ~= nil and find_row(option_screen, "src1") ~= nil))
+        table.insert(lines, "feed_last_row=" .. tostring(option_screen ~= nil and find_row(option_screen, "src20") ~= nil))
+        local all_row = option_screen and find_row(option_screen, "All feeds")
+        table.insert(lines, "all_feeds_found=" .. tostring(all_row ~= nil and all_row.right_icon == "check"))
+        local row6 = option_screen and find_row(option_screen, "src6")
+        if not row6 or type(row6.on_tap) ~= "function" then
+            error("src6 inline row not found")
+        end
+        row6.on_tap()
+    end)
+    table.insert(steps, function()
+        table.insert(lines, "stays_on_feed_screen=" .. tostring(inst._option_screen ~= nil))
+        table.insert(lines, "filter_applied=" .. tostring(
+            inst.active_filter ~= nil and inst.active_filter.kind == "source" and inst.active_filter.value == "src6"))
+        local back_btn = find_icon_button(inst._option_screen, "chevron.left")
+        if not back_btn then
+            error("feed back button not found")
+        end
+        back_btn.callback()
+    end)
+    table.insert(steps, function()
+        table.insert(lines, "back_at_main_after_tap=" .. tostring(
+            inst._option_screen == nil and inst.filters_widget ~= nil))
+        local entry = inst.filters_widget and find_row(inst.filters_widget, "Feed filtering")
+        if entry and type(entry.on_tap) == "function" then
+            entry.on_tap()
+        end
+    end)
+    table.insert(steps, function()
+        local row = inst._option_screen and find_row(inst._option_screen, "src6")
+        table.insert(lines, "selected_inline_after_reopen=" .. tostring(
+            row ~= nil and row.right_icon == "check"))
+    end)
+    run_next()
 end
 
 function E2EDriver:runSummaryOkScenario(config, lines, finish)

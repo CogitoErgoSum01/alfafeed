@@ -51,10 +51,12 @@ local AlfaFeed = WidgetContainer:extend{
     settings_file = DataStorage:getSettingsDir() .. "/" .. SETTINGS_FILE_NAME,
     news_dir = nil,
     view_mode = "blog", -- list | blog
+    order_by = "random",
     active_filter = nil,
     category_map = nil,
     nav_stack = nil,
     screen_widget = nil,
+    filters_widget = nil,
 }
 
 local function normalizePath(path)
@@ -89,6 +91,129 @@ local function ageText(mtime)
     if delta < 7 * 86400 then return T(_("%1 d ago"), math.floor(delta / 86400)) end
     return os.date("%Y-%m-%d", mtime)
 end
+
+local ORDER_BY_VALUES = {
+    date_added = true, date_published = true, feed = true, name = true,
+    random = true, read = true, unread = true,
+}
+
+local function normalize_order_by(value)
+    if value and ORDER_BY_VALUES[value] then
+        return value
+    end
+    return "random"
+end
+
+AlfaFeed._normalize_order_by = normalize_order_by
+
+local ORDER_MONTHS = {
+    jan = 1, feb = 2, mar = 3, apr = 4, may = 5, jun = 6,
+    jul = 7, aug = 8, sep = 9, oct = 10, nov = 11, dec = 12,
+}
+
+local ORDER_TZ_OFFSETS = {
+    gmt = 0, utc = 0, ut = 0, z = 0,
+    est = -5 * 3600, edt = -4 * 3600, cst = -6 * 3600, cdt = -5 * 3600,
+    mst = -7 * 3600, mdt = -6 * 3600, pst = -8 * 3600, pdt = -7 * 3600,
+}
+
+local function order_tz_offset(token)
+    if token == nil or token == "" then
+        return 0
+    end
+    local offset = ORDER_TZ_OFFSETS[token:lower()]
+    if offset ~= nil then
+        return offset
+    end
+    local sign = token:sub(1, 1)
+    if sign == "+" or sign == "-" then
+        local digits = token:sub(2):gsub(":", "")
+        local hh = tonumber(digits:sub(1, 2))
+        local mm = tonumber(digits:sub(3, 4)) or 0
+        if hh then
+            local value = hh * 3600 + mm * 60
+            if sign == "-" then
+                value = -value
+            end
+            return value
+        end
+    end
+    return 0
+end
+
+local function order_days_from_civil(year, month, day)
+    local y = year
+    if month <= 2 then
+        y = y - 1
+    end
+    local era = math.floor(y / 400)
+    local yoe = y - era * 400
+    local mp = (month + 9) % 12
+    local doy = math.floor((153 * mp + 2) / 5) + day - 1
+    local doe = yoe * 365 + math.floor(yoe / 4) - math.floor(yoe / 100) + doy
+    return era * 146097 + doe - 719468
+end
+
+local function order_epoch_from_parts(year, month, day, hour, minute, second, tz_token)
+    if not (year and month and day) then
+        return nil
+    end
+    return order_days_from_civil(year, month, day) * 86400
+        + (hour or 0) * 3600 + (minute or 0) * 60 + (second or 0)
+        - order_tz_offset(tz_token)
+end
+
+local function parse_published_epoch(value)
+    if type(value) == "number" then
+        return math.floor(value)
+    end
+    if type(value) ~= "string" then
+        return nil
+    end
+    local s = value:gsub("^%s+", ""):gsub("%s+$", "")
+    if s:match("^%d+$") then
+        return tonumber(s)
+    end
+    local day, mon, year, hh, mm, ss, tz =
+        s:match("^%a+,?%s+(%d+)%s+(%a+)%s+(%d+)%s+(%d+):(%d+):(%d+)%s+(%S+)")
+    if not day then
+        day, mon, year, hh, mm, ss, tz =
+            s:match("^%s*(%d+)%s+(%a+)%s+(%d+)%s+(%d+):(%d+):(%d+)%s+(%S+)")
+    end
+    if day then
+        return order_epoch_from_parts(tonumber(year), ORDER_MONTHS[(mon or ""):lower():sub(1, 3)],
+            tonumber(day), tonumber(hh), tonumber(mm), tonumber(ss), tz)
+    end
+    local y, mo, d, h2, m2, s2, tz2 =
+        s:match("^%s*(%d+)-(%d+)-(%d+)[Tt ](%d+):(%d+):(%d+)%s*([^%s]*)%s*$")
+    if y then
+        return order_epoch_from_parts(tonumber(y), tonumber(mo), tonumber(d),
+            tonumber(h2), tonumber(m2), tonumber(s2), tz2)
+    end
+    local y3, mo3, d3, h3, m3, tz3 =
+        s:match("^%s*(%d+)-(%d+)-(%d+)[Tt ](%d+):(%d+)%s*([^%s]*)%s*$")
+    if y3 then
+        return order_epoch_from_parts(tonumber(y3), tonumber(mo3), tonumber(d3), tonumber(h3), tonumber(m3), 0, tz3)
+    end
+    return nil
+end
+
+AlfaFeed._parse_published_epoch = parse_published_epoch
+
+local function random_seed_value()
+    local fh = io.open("/dev/urandom", "rb")
+    if fh then
+        local bytes = fh:read(4)
+        fh:close()
+        if bytes and #bytes == 4 then
+            return bytes:byte(1) * 16777216 + bytes:byte(2) * 65536
+                + bytes:byte(3) * 256 + bytes:byte(4)
+        end
+    end
+    return math.floor(os.time()) * 1000 + math.floor(os.clock() * 1000) % 1000
+end
+
+AlfaFeed._random_seed_value = random_seed_value
 
 local function contains(haystack, needle)
     if not needle or needle == "" then return true end
@@ -764,6 +889,7 @@ function AlfaFeed:init()
     if self.view_mode ~= "list" and self.view_mode ~= "blog" then
         self.view_mode = "list"
     end
+    self.order_by = normalize_order_by(self.settings:readSetting("order_by"))
     self.server_account = {
         url = self.settings:readSetting("server_url") or "",
         username = self.settings:readSetting("server_username") or "",
@@ -821,6 +947,7 @@ function AlfaFeed:saveSettings()
     end
     self.settings:saveSetting("news_dir", self.news_dir)
     self.settings:saveSetting("view_mode", self.view_mode)
+    self.settings:saveSetting("order_by", normalize_order_by(self.order_by))
     self.settings:saveSetting("active_filter", self.active_filter)
     self.settings:saveSetting("opened_articles", self:_openedArticlePaths())
     self.settings:flush()
@@ -1097,7 +1224,57 @@ function AlfaFeed:collectArticles(source_path, source_name)
     return items
 end
 
-function AlfaFeed:collectAllArticles()
+local function arrange_random_no_adjacent(list, prev_source)
+    local groups, order = {}, {}
+    for _, item in ipairs(list or {}) do
+        local name = item.source or ""
+        if not groups[name] then
+            groups[name] = { items = {}, idx = 1 }
+            table.insert(order, name)
+        end
+        table.insert(groups[name].items, item)
+    end
+    for _, name in ipairs(order) do
+        local group = groups[name]
+        for i = #group.items, 2, -1 do
+            local j = math.random(i)
+            group.items[i], group.items[j] = group.items[j], group.items[i]
+        end
+    end
+    local result, prev = {}, prev_source
+    while #result < #(list or {}) do
+        local best_count, tied = -1, {}
+        for _, name in ipairs(order) do
+            local remaining = #groups[name].items - groups[name].idx + 1
+            if remaining > 0 and name ~= prev then
+                if remaining > best_count then
+                    best_count = remaining
+                    tied = { name }
+                elseif remaining == best_count then
+                    table.insert(tied, name)
+                end
+            end
+        end
+        if #tied == 0 then
+            tied = { prev }
+        end
+        local pick = tied[math.random(#tied)]
+        local group = groups[pick]
+        table.insert(result, group.items[group.idx])
+        group.idx = group.idx + 1
+        prev = pick
+    end
+    return result
+end
+
+function AlfaFeed:_clearRandomOrder()
+    if self.settings then
+        self.settings:saveSetting("random_order", nil)
+        self.settings:flush()
+    end
+end
+
+function AlfaFeed:collectAllArticles(apply_order)
     local all = {}
     local opened_paths = self:_openedArticlePaths()
     local dir = normalizePath(self.news_dir)
@@ -1138,7 +1315,91 @@ function AlfaFeed:collectAllArticles()
         end
     end
     walk(dir, nil)
-    table.sort(all, function(a,b)
+    local order = "date_added"
+    if apply_order ~= false then
+        order = normalize_order_by(self.order_by)
+    end
+    if order == "random" and apply_order ~= false then
+        local stored = self.settings and self.settings.readSetting
+            and self.settings:readSetting("random_order") or nil
+        local index = {}
+        if type(stored) == "table" then
+            for idx_, path in ipairs(stored) do
+                index[path] = idx_
+            end
+        end
+        local known, unknown = {}, {}
+        for _, item in ipairs(all) do
+            if index[item.path] then
+                table.insert(known, item)
+            else
+                table.insert(unknown, item)
+            end
+        end
+        math.randomseed(random_seed_value())
+        if #known > 0 then
+            table.sort(known, function(a, b) return index[a.path] < index[b.path] end)
+            local last_source = known[#known] and known[#known].source or nil
+            unknown = arrange_random_no_adjacent(unknown, last_source)
+            for _, item in ipairs(unknown) do
+                table.insert(known, item)
+            end
+            all = known
+        else
+            all = arrange_random_no_adjacent(all, nil)
+        end
+        if self.settings then
+            local paths = {}
+            for _, item in ipairs(all) do
+                table.insert(paths, item.path)
+            end
+            self.settings:saveSetting("random_order", paths)
+            self.settings:flush()
+        end
+        return all
+    end
+    local published = {}
+    if order == "date_published" and apply_order ~= false then
+        local plugin = self:loadSyncPlugin()
+        if plugin then
+            for _, cached in ipairs(plugin.cache or {}) do
+                local path = cached.path
+                if not path and plugin.epub_path then
+                    path = plugin:epub_path(cached, self.news_dir)
+                end
+                if path then
+                    published[path] = parse_published_epoch(cached.published_at)
+                end
+            end
+        end
+    end
+    table.sort(all, function(a, b)
+        local cmp = 0
+        if order == "date_published" then
+            local ea, eb = published[a.path], published[b.path]
+            if ea and eb then
+                if ea ~= eb then cmp = ea > eb and -1 or 1 end
+            elseif ea then
+                cmp = -1
+            elseif eb then
+                cmp = 1
+            end
+        elseif order == "feed" then
+            local sa, sb = lower(a.source), lower(b.source)
+            if sa ~= sb then cmp = sa < sb and -1 or 1 end
+        elseif order == "name" then
+            local ta, tb = lower(a.title), lower(b.title)
+            if ta ~= tb then cmp = ta < tb and -1 or 1 end
+        elseif order == "read" then
+            if (a.opened or false) ~= (b.opened or false) then
+                cmp = a.opened and -1 or 1
+            end
+        elseif order == "unread" then
+            if (a.opened or false) ~= (b.opened or false) then
+                cmp = a.opened and 1 or -1
+            end
+        end
+        if cmp ~= 0 then return cmp < 0 end
         if (a.mtime or 0) ~= (b.mtime or 0) then return (a.mtime or 0) > (b.mtime or 0) end
         return lower(a.title) < lower(b.title)
     end)
@@ -1291,6 +1552,7 @@ function AlfaFeed:syncNow()
             })
             return
         end
+        self:_clearRandomOrder()
         local Trapper = require("ui/trapper")
         local time = require("ui/time")
         local function show_summary(lines)
@@ -1569,6 +1831,7 @@ local SettingsRow = InputContainer:extend{
     icon = nil,
     title = "",
     on_tap = nil,
+    right_icon = nil,
 }
 
 function SettingsRow:init()
@@ -1587,7 +1850,8 @@ function SettingsRow:init()
         VerticalGroup:new{
             HorizontalGroup:new{
                 align = "center",
-                fileIcon(self.icon, icon_size, icon_size, self.show_parent and self.show_parent.path),
+                (self.icon and fileIcon(self.icon, icon_size, icon_size, self.show_parent and self.show_parent.path))
+                    or HorizontalSpan:new{ width = icon_size },
                 HorizontalSpan:new{ width = Size.padding.large },
                 LeftContainer:new{
                     dimen = Geom:new{ w = text_w, h = self.height },
@@ -1598,7 +1862,10 @@ function SettingsRow:init()
                     },
                 },
                 HorizontalSpan:new{ width = Size.padding.large },
-                IconWidget:new{ icon = "chevron.right", width = icon_size, height = icon_size, alpha = true },
+                (self.right_icon and IconWidget:new{
+                    icon = self.right_icon, width = icon_size, height = icon_size, alpha = true,
+                }) or (self.right_icon == false and HorizontalSpan:new{ width = icon_size })
+                    or IconWidget:new{ icon = "chevron.right", width = icon_size, height = icon_size, alpha = true },
             },
             LineWidget:new{
                 dimen = Geom:new{ w = self.width - 2 * Size.padding.large, h = Size.line.thin },
@@ -1675,6 +1942,8 @@ function SettingsScreen:build()
             icon = entry.icon,
             title = entry.title,
             on_tap = entry.callback,
+            right_icon = entry.right_icon,
+            show_parent = self.show_parent,
         })
     end
     self[1] = FrameContainer:new{
@@ -3584,7 +3853,7 @@ end
 
 function AlfaFeed:showSearchResults(query, keep_stack)
     if not keep_stack then self.nav_stack = {{kind="search", query=query}} end
-    local all = self:collectAllArticles()
+    local all = self:collectAllArticles(false)
     local items = {}
     for idx_, it in ipairs(all) do
         if contains(it.title, query) or contains(it.source, query) or contains(ensureItemSnippet(it), query) then
@@ -3615,12 +3884,136 @@ function AlfaFeed:openSearch()
     dialog:onShowKeyboard()
 end
 
+function AlfaFeed:_showOptionScreen(title, items_or_builder)
+    if self._option_screen then
+        return self._option_screen
+    end
+    local items = type(items_or_builder) == "function" and items_or_builder() or items_or_builder
+    local screen
+    local function pop_to_filters()
+        if screen then
+            UIManager:close(screen)
+        end
+        if self._option_screen == screen then
+            self._option_screen = nil
+        end
+        if self.filters_widget then
+            UIManager:setDirty(self.filters_widget, "full")
+        end
+        return true
+    end
+    local function pop_to_home()
+        if screen then
+            UIManager:close(screen)
+        end
+        if self._option_screen == screen then
+            self._option_screen = nil
+        end
+        if self.filters_widget then
+            UIManager:close(self.filters_widget)
+            self.filters_widget = nil
+            self._filter_dialog = nil
+        end
+        self:refresh()
+        return true
+    end
+    local row_h = Size.item.height_large
+    local icon_size = math.floor(row_h * 0.45)
+    local rows = {}
+    for idx_, item in ipairs(items or {}) do
+        local row_item = item
+        local tapped_idx = idx_
+        table.insert(rows, SettingsRow:new{
+            width = Screen:getWidth(),
+            height = row_h,
+            icon = row_item.icon,
+            title = row_item.name,
+            right_icon = row_item.right_icon,
+            show_parent = self,
+            on_tap = function()
+                if row_item.callback then
+                    row_item.callback()
+                end
+                for i, row in ipairs(rows) do
+                    row.right_icon = i == tapped_idx and "check" or false
+                    local group = row[1] and row[1][1] and row[1][1][1]
+                    if group then
+                        group[5] = i == tapped_idx
+                            and IconWidget:new{ icon = "check", width = icon_size, height = icon_size, alpha = true }
+                            or HorizontalSpan:new{ width = icon_size }
+                        if group.resetLayout then
+                            group:resetLayout()
+                        end
+                    end
+                end
+                if screen then
+                    UIManager:setDirty(screen, "full")
+                end
+                return true
+            end,
+        })
+    end
+    local top_bar = buildNavBar({
+        width = Screen:getWidth(),
+        title = title,
+        title_face = "cfont",
+        title_size = 22,
+        show_parent = self,
+        left = {
+            { icon = "chevron.left", callback = pop_to_filters },
+        },
+        right = {
+            { icon = "close", id = "close", callback = pop_to_home },
+        },
+    })
+    local content_h = row_h * #rows
+    local scroll_h = math.min(content_h, Screen:getHeight() - Size.item.height_large - Size.line.medium)
+    local scroll = ScrollableContainer:new{
+        dimen = Geom:new{ w = Screen:getWidth(), h = scroll_h },
+        VerticalGroup:new(rows),
+    }
+    local scroll_range = Geom:new{ x = 0, y = 0, w = Screen:getWidth(), h = Screen:getHeight() }
+    scroll.ges_events = {
+        ScrollableTouch = { GestureRange:new{ ges = "touch", range = scroll_range } },
+        ScrollableSwipe = { GestureRange:new{ ges = "swipe", range = scroll_range } },
+        ScrollableHold = { GestureRange:new{ ges = "hold", range = scroll_range } },
+        ScrollableHoldPan = { GestureRange:new{ ges = "pan", range = scroll_range } },
+        ScrollableHoldRelease = { GestureRange:new{ ges = "release", range = scroll_range } },
+        ScrollablePan = { GestureRange:new{ ges = "pan", range = scroll_range } },
+        ScrollablePanRelease = { GestureRange:new{ ges = "panrelease", range = scroll_range } },
+    }
+    screen = InputContainer:new{
+        dimen = Geom:new{ x = 0, y = 0, w = Screen:getWidth(), h = Screen:getHeight() },
+        covers_fullscreen = true,
+        FrameContainer:new{
+            padding = 0,
+            bordersize = 0,
+            background = Blitbuffer.COLOR_WHITE,
+            width = Screen:getWidth(),
+            height = Screen:getHeight(),
+            VerticalGroup:new{
+                top_bar,
+                LineWidget:new{
+                    dimen = Geom:new{ w = Screen:getWidth(), h = Size.line.medium },
+                    background = Blitbuffer.COLOR_DARK_GRAY,
+                },
+                scroll,
+            },
+        },
+    }
+    screen._alfafeed_option_screen = true
+    self._option_screen = screen
+    UIManager:show(screen)
+    return screen
+end
+
 function AlfaFeed:openViewFilterDialog()
     local stack = UIManager._window_stack or {}
     for idx_ = #stack, 1, -1 do
         local widget = stack[idx_].widget or stack[idx_]
         if widget and widget._alfafeed_filter_dialog then
             self._filter_dialog = widget
+            self.filters_widget = widget
             return
         end
     end
@@ -3628,18 +4021,17 @@ function AlfaFeed:openViewFilterDialog()
         return
     end
     local dialog
-    local picker_dialog
     local frame_content
     local scroll_container
-    local saved_scroll_y = 0
-    local rebuild_scroll
     local function close_filter_dialog()
         if dialog then
             UIManager:close(dialog)
-            close_modal_backdrop(dialog)
         end
         if self._filter_dialog == dialog then
             self._filter_dialog = nil
+        end
+        if self.filters_widget == dialog then
+            self.filters_widget = nil
         end
     end
     local function apply()
@@ -3649,127 +4041,51 @@ function AlfaFeed:openViewFilterDialog()
     end
     local icon_size = Screen:scaleBySize(44)
     local screen_w, screen_h = Screen:getWidth(), Screen:getHeight()
-    local dialog_w = math.floor(math.min(screen_w, screen_h) * 0.9)
+    local dialog_w = screen_w
     local frame_padding = Size.padding.large
     local frame_border = Size.border.window or 2 or 2
-    local row_w = dialog_w - 2 * frame_padding - 2 * frame_border
+    local row_w = dialog_w
     local row_h = Size.item.height_large
-    local sub_indent = icon_size + Size.padding.default
     local content_w = row_w - (ScrollableContainer.getScrollbarWidth and ScrollableContainer:getScrollbarWidth() or 0)
     local sep_h = Screen:scaleBySize(2)
     local buttontable_pad = Size.padding.buttontable or Size.padding.default
     local overhead_h = sep_h + 2 * frame_padding + 2 * frame_border + 2 * (Size.padding.default + Size.margin.default) + Screen:scaleBySize(2) + 2 * buttontable_pad + Screen:scaleBySize(24)
     local max_scroll_h = math.max(row_h * 2, screen_h - row_h - overhead_h)
-        local function option_row(icon_name, label, on_tap, separator, width, indent)
-            local dimen = Geom:new{ w = width or content_w, h = row_h }
-            local left_children = {}
-            if indent and indent > 0 then
-                table.insert(left_children, HorizontalSpan:new{ width = indent })
-            end
-            if icon_name then
-                table.insert(left_children, fileIcon(icon_name, icon_size, icon_size, self.path))
-                table.insert(left_children, HorizontalSpan:new{ width = Size.padding.default })
-            end
-            local label_avail = (width or content_w) - (indent or 0) - (icon_name and (icon_size + Size.padding.default) or 0) - Size.padding.large
-            table.insert(left_children, TextWidget:new{ text = label, face = Font:getFace("cfont", 22), max_width = math.max(label_avail, Screen:scaleBySize(48)) })
-            local row = InputContainer:new{
-                dimen = dimen,
-                ges_events = { Tap = { GestureRange:new{ ges = "tap", range = dimen } } },
-                HorizontalGroup:new{
-                    align = "center",
-                    LeftContainer:new{
-                        dimen = Geom:new{ w = width or content_w, h = row_h },
-                        HorizontalGroup:new{ align = "center", unpack(left_children) },
-                    },
-                },
-            }
-            row.onTap = function()
-                on_tap()
-                return true
-            end
-            row.separator = separator
-            return row
-        end
-        local function view_badge(label, icon_name, mode)
-            local selected = self.view_mode == mode
-            local badge_h = math.max(Screen:scaleBySize(36), math.floor(row_h * 0.52))
-            local badge_w = math.floor((content_w - 2 * Size.padding.large) / 2)
-            local dimen = Geom:new{ w = badge_w, h = badge_h }
-            local badge = InputContainer:new{
-                dimen = dimen,
-                ges_events = { Tap = { GestureRange:new{ ges = "tap", range = dimen } } },
-                FrameContainer:new{
-                    dimen = dimen,
-                    radius = math.floor(badge_h / 2) - 1,
-                    bordersize = 2,
-                    background = selected and Blitbuffer.COLOR_LIGHT_GRAY or Blitbuffer.COLOR_WHITE,
-                    color = Blitbuffer.COLOR_DARK_GRAY,
-                    padding = 0,
-                    CenterContainer:new{
-                        dimen = dimen,
-                        HorizontalGroup:new{
-                            align = "center",
-                            IconWidget:new{ icon = icon_name, width = icon_size, height = icon_size, alpha = true },
-                            HorizontalSpan:new{ width = Size.padding.small },
-                            TextWidget:new{ text = label, face = Font:getFace("cfont", 20) },
-                        },
-                    },
-                },
-            }
-            badge.onTap = function()
-                self.view_mode = mode
-                self:saveSettings()
-                rebuild_scroll()
-                return true
-            end
-            return badge
-        end
-        local function make_badge_row()
-            return HorizontalGroup:new{
-                align = "center",
-                view_badge(_("List"), "align.justify", "list"),
-                HorizontalSpan:new{ width = Size.padding.large },
-                view_badge(_("Blog cards"), "book.opened", "blog"),
-            }
-        end
-        local clear_label_w = TextWidget:new{ text = _("Defaults"), face = Font:getFace("cfont", 22) }:getSize().w
-        local clear_w = icon_size + Size.padding.default + clear_label_w + 2 * Size.padding.large
-        local close_dimen = Geom:new{ w = Screen:scaleBySize(96), h = row_h }
-        local close_btn = InputContainer:new{
-            dimen = close_dimen,
-            ges_events = { Tap = { GestureRange:new{ ges = "tap", range = close_dimen } } },
-            CenterContainer:new{
-                dimen = close_dimen,
-                IconWidget:new{ icon = "close", width = icon_size, height = icon_size, alpha = true },
+        local top_bar, nav_close_widget, filters_nav_widgets = buildNavBar({
+            width = screen_w,
+            title = _("View & filters"),
+            title_face = "cfont",
+            title_size = 22,
+            show_parent = self,
+            left = {
+                { icon = "chevron.left", callback = function()
+                    close_filter_dialog()
+                    self:refresh()
+                end },
+                { icon = "refresh", callback = function()
+                    local ConfirmBox = require("ui/widget/confirmbox")
+                    local confirm = ConfirmBox:new{
+                        text = _("Reset view, filters and order to defaults?"),
+                        ok_text = _("Reset"),
+                        ok_callback = function()
+                            self.active_filter = nil
+                            self.order_by = "random"
+                            self:_clearRandomOrder()
+                            apply()
+                        end,
+                    }
+                    show_modal(confirm)
+                end },
             },
-        }
-        close_btn.onTap = function()
-            close_filter_dialog()
-            self:refresh()
-            return true
-        end
-        local slot_w = math.max(clear_w, close_dimen.w)
-        local title_w = math.max(row_w - 2 * slot_w, Screen:scaleBySize(48))
-        local header_row = HorizontalGroup:new{
-            align = "center",
-            option_row("refresh", _("Defaults"), function()
-                self.active_filter = nil
-                apply()
-            end, false, slot_w),
-            CenterContainer:new{
-                dimen = Geom:new{ w = title_w, h = row_h },
-                TextWidget:new{
-                    text = _("View & filters"),
-                    face = Font:getFace("infofont"),
-                    bold = true,
-                    max_width = title_w,
-                },
+            right = {
+                { icon = "close", id = "close", callback = function()
+                    close_filter_dialog()
+                    self:refresh()
+                end },
             },
-            RightContainer:new{
-                dimen = Geom:new{ w = slot_w, h = row_h },
-                close_btn,
-            },
-        }
+        })
+        self._filters_nav_widgets = filters_nav_widgets
+        self._filters_close_button = nav_close_widget
         local view_top_gap = VerticalSpan:new{ width = math.floor(row_h * 0.4) }
         view_top_gap._section_line = true
         local view_gap = VerticalSpan:new{ width = math.floor(row_h * 0.8) }
@@ -3786,333 +4102,96 @@ function AlfaFeed:openViewFilterDialog()
                 ScrollablePanRelease = { GestureRange:new{ ges = "pan_release", range = range } },
             }
         end
-        local function open_picker(kind, title, values, row_icon, query, page)
-            local picker_stack = UIManager._window_stack or {}
-            for idx_ = #picker_stack, 1, -1 do
-                local widget = picker_stack[idx_].widget or picker_stack[idx_]
-                if widget and widget._alfafeed_picker_dialog then
-                    return
-                end
-            end
-            if picker_dialog then
-                return
-            end
-            query = query or ""
-            page = page or 1
-            local picker_page_size = 5
-            local function close_picker()
-                if picker_dialog then
-                    local closing_dialog = picker_dialog
-                    UIManager:close(picker_dialog)
-                    picker_dialog = nil
-                    close_modal_backdrop(closing_dialog)
-                end
-            end
-            local function reopen_picker(new_query, new_page)
-                close_picker()
-                open_picker(kind, title, values, row_icon, new_query, new_page)
-            end
-            local function open_search_input()
-                local input_dialog
-                input_dialog = InputDialog:new{
-                    title = _("Search"),
-                    input = query,
-                    hint = _("Type to filter"),
-                    buttons = {
-                        {
-                            {
-                                text = _("Cancel"),
-                                id = "close",
-                                callback = function()
-                                    UIManager:close(input_dialog)
-                                    close_modal_backdrop(input_dialog)
-                                end,
-                            },
-                            {
-                                text = _("Search"),
-                                is_enter_default = true,
-                                callback = function()
-                                    local new_query = input_dialog:getInputText() or ""
-                                    UIManager:close(input_dialog)
-                                    close_modal_backdrop(input_dialog)
-                                    reopen_picker(new_query, 1)
-                                end,
-                            },
-                        },
-                    },
-                }
-                show_modal(input_dialog)
-                input_dialog:onShowKeyboard()
-            end
-            local needle = query:lower()
-            local filtered = {}
-            for _, value in ipairs(values) do
-                if needle == "" or value:lower():find(needle, 1, true) then
-                    table.insert(filtered, value)
-                end
-            end
-            local total_pages = math.max(1, math.ceil(#filtered / picker_page_size))
-            page = math.max(1, math.min(page, total_pages))
-            local first_idx = (page - 1) * picker_page_size + 1
-            local last_idx = math.min(#filtered, page * picker_page_size)
-            local page_values = {}
-            for idx_ = first_idx, last_idx do
-                table.insert(page_values, filtered[idx_])
-            end
-            local children = {}
-            if #page_values == 0 then
-                table.insert(children, option_row(row_icon, _("No results"), function()
-                end, true))
-            else
-                for idx_, value in ipairs(page_values) do
-                    local af = self.active_filter
-                    local is_active = af and af.kind == kind and af.value == value
-                    local label = (is_active and "✓ " or "") .. value
-                    local row_value = value
-                    table.insert(children, option_row(row_icon, label, function()
-                        self.active_filter = { kind = kind, value = row_value }
-                        close_picker()
-                        apply()
-                    end, true))
-                    if idx_ < #page_values then
-                        table.insert(children, LineWidget:new{
-                            dimen = Geom:new{ w = content_w, h = sep_h },
-                            background = Blitbuffer.COLOR_LIGHT_GRAY,
-                        })
-                    end
-                end
-            end
-            local picker_close_size = Screen:scaleBySize(96)
-            local search_label = query ~= "" and query or _("Search")
-            local search_row = option_row("appbar.search", search_label, function()
-                open_search_input()
-            end, true)
-            local picker_footer = nil
-            if total_pages > 1 then
-                local function page_button(label, target_page)
-                    local btn_dimen = Geom:new{ w = picker_close_size, h = row_h }
-                    local btn = InputContainer:new{
-                        dimen = btn_dimen,
-                        ges_events = {
-                            Tap = {
-                                GestureRange:new{
-                                    ges = "tap",
-                                    range = btn_dimen,
-                                },
-                            },
-                        },
-                        CenterContainer:new{
-                            dimen = Geom:new{ w = picker_close_size, h = row_h },
-                            TextWidget:new{ text = label, face = Font:getFace("cfont", 20) },
-                        },
-                    }
-                    btn.onTap = function()
-                        if target_page >= 1 and target_page <= total_pages and target_page ~= page then
-                            reopen_picker(query, target_page)
-                        end
-                        return true
-                    end
-                    return btn
-                end
-                picker_footer = HorizontalGroup:new{
-                    align = "center",
-                    LeftContainer:new{
-                        dimen = Geom:new{ w = picker_close_size, h = row_h },
-                        page_button(_("Prev"), page - 1),
-                    },
-                    CenterContainer:new{
-                        dimen = Geom:new{ w = row_w - 2 * picker_close_size, h = row_h },
-                        TextWidget:new{
-                            text = page .. " / " .. total_pages,
-                            face = Font:getFace("cfont", 20),
-                            max_width = row_w - 2 * picker_close_size,
-                        },
-                    },
-                    RightContainer:new{
-                        dimen = Geom:new{ w = picker_close_size, h = row_h },
-                        page_button(_("Next"), page + 1),
-                    },
-                }
-            end
-            local picker_close_dimen = Geom:new{ w = picker_close_size, h = row_h }
-            local picker_close = InputContainer:new{
-                dimen = picker_close_dimen,
-                ges_events = {
-                    Tap = {
-                        GestureRange:new{
-                            ges = "tap",
-                            range = picker_close_dimen,
-                        },
-                    },
-                },
-                CenterContainer:new{
-                    dimen = Geom:new{ w = picker_close_size, h = row_h },
-                    IconWidget:new{ icon = "close", width = icon_size, height = icon_size, alpha = true },
-                },
-            }
-            picker_close.onTap = function()
-                close_picker()
-                return true
-            end
-            local picker_back_w = Screen:scaleBySize(128)
-            local picker_back_dimen = Geom:new{ w = picker_back_w, h = row_h }
-            local picker_back = InputContainer:new{
-                dimen = picker_back_dimen,
-                ges_events = {
-                    Tap = {
-                        GestureRange:new{
-                            ges = "tap",
-                            range = picker_back_dimen,
-                        },
-                    },
-                },
-                CenterContainer:new{
-                    dimen = Geom:new{ w = picker_back_w, h = row_h },
-                    HorizontalGroup:new{
-                        align = "center",
-                        IconWidget:new{ icon = "chevron.left", width = icon_size, height = icon_size, alpha = true },
-                        TextWidget:new{ text = _("Back"), face = Font:getFace("cfont", 20) },
-                    },
-                },
-            }
-            picker_back.onTap = function()
-                close_picker()
-                return true
-            end
-            local picker_title_w = math.max(row_w - picker_back_w - picker_close_size, Screen:scaleBySize(48))
-            local picker_header = HorizontalGroup:new{
-                align = "center",
-                picker_back,
-                CenterContainer:new{
-                    dimen = Geom:new{ w = picker_title_w, h = row_h },
-                    TextWidget:new{
-                        text = title,
-                        face = Font:getFace("infofont"),
-                        bold = true,
-                        max_width = picker_title_w,
-                    },
-                },
-                picker_close,
-            }
-            local frame_children = {
-                picker_header,
-                LineWidget:new{
-                    dimen = Geom:new{ w = row_w, h = sep_h },
-                    background = Blitbuffer.COLOR_GRAY,
-                },
-                search_row,
-                LineWidget:new{
-                    dimen = Geom:new{ w = row_w, h = sep_h },
-                    background = Blitbuffer.COLOR_GRAY,
-                },
-            }
-            for _, child in ipairs(children) do
-                table.insert(frame_children, child)
-            end
-            if picker_footer then
-                table.insert(frame_children, LineWidget:new{
-                    dimen = Geom:new{ w = row_w, h = sep_h },
-                    background = Blitbuffer.COLOR_GRAY,
-                })
-                table.insert(frame_children, picker_footer)
-            end
-            local picker_frame = FrameContainer:new{
-                padding = frame_padding,
-                bordersize = frame_border,
-                radius = Size.radius.window,
-                background = Blitbuffer.COLOR_WHITE,
-                VerticalGroup:new(frame_children),
-            }
-            picker_dialog = InputContainer:new{
-                dimen = Geom:new{ x = 0, y = 0, w = screen_w, h = screen_h },
-                ges_events = {
-                    TapClose = {
-                        GestureRange:new{
-                            ges = "tap",
-                            range = Geom:new{ x = 0, y = 0, w = screen_w, h = screen_h },
-                        },
-                    },
-                },
-                CenterContainer:new{
-                    dimen = Geom:new{ w = screen_w, h = screen_h },
-                    picker_frame,
-                },
-            }
-            picker_dialog._alfafeed_picker_dialog = true
-            picker_dialog.onTapClose = function(_, _, ges)
-                if ges and ges.pos and picker_frame.dimen and picker_frame.dimen:contains(ges.pos) then
-                    return true
-                end
-                close_picker()
-                return true
-            end
-            show_modal(picker_dialog)
-        end
         local function build_scroll_children()
-            local badge_row = make_badge_row()
-            local scroll_rows = { view_top_gap, badge_row, view_gap }
-            local sources = self:listSources()
-            if #sources > 0 then
-                local source_names = {}
-                for _, src in ipairs(sources) do
-                    table.insert(source_names, src.name)
-                end
-                local active_src = nil
-                if self.active_filter and self.active_filter.kind == "source" then
-                    active_src = self.active_filter.value
-                end
-                local sources_label = _("Source folders") .. (active_src and (": " .. active_src) or "")
-                table.insert(scroll_rows, option_row("home", sources_label, function()
-                    open_picker("source", _("Source folders"), source_names, "book.opened")
-                end, true))
-            end
-            local children = {}
-            local content_h = 0
-            for i, r in ipairs(scroll_rows) do
-                table.insert(children, r)
-                content_h = content_h + r:getSize().h
-                if i < #scroll_rows and not r._section_line and r ~= badge_row then
-                    table.insert(children, LineWidget:new{
-                        dimen = Geom:new{ w = content_w, h = sep_h },
-                        background = Blitbuffer.COLOR_LIGHT_GRAY,
-                    })
-                    content_h = content_h + sep_h
-                end
-            end
-            return children, content_h
-        end
-        rebuild_scroll = function()
-            if scroll_container and scroll_container.getScrolledOffset then
-                local offset = scroll_container:getScrolledOffset()
-                saved_scroll_y = offset and offset.y or saved_scroll_y
-            end
-            local children, content_h = build_scroll_children()
-            scroll_container.dimen.h = math.min(content_h, max_scroll_h)
-            scroll_container[1] = VerticalGroup:new(children)
-            if frame_content and frame_content.resetLayout then
-                frame_content:resetLayout()
-            end
-            if scroll_container.reset then
-                scroll_container:reset()
-            end
-            if scroll_container.initState then
-                scroll_container:initState()
-            end
-            if saved_scroll_y > 0 and scroll_container.setScrolledOffset then
-                scroll_container:setScrolledOffset(Geom:new{ x = 0, y = saved_scroll_y })
-            end
-            if dialog then
-                dialog.dimen.w = Screen:getWidth()
-                dialog.dimen.h = Screen:getHeight()
-                local center = dialog[1]
-                if center and center.dimen then
-                    center.dimen.w = dialog.dimen.w
-                    center.dimen.h = dialog.dimen.h
-                end
-                UIManager:setDirty(dialog, function()
-                    return "full", dialog.dimen
-                end)
-            end
+            local entries = {
+                SettingsRow:new{
+                    width = row_w, height = row_h, icon = "align.justify", title = _("View"), show_parent = self,
+                    on_tap = function()
+                        self:_showOptionScreen(_("View"), function()
+                            return {
+                            { name = _("List"), icon = "align.justify",
+                              right_icon = self.view_mode == "list" and "check" or false,
+                              callback = function()
+                                  self.view_mode = "list"
+                                  self:saveSettings()
+                              end },
+                            { name = _("Blog cards"), icon = "book.opened",
+                              right_icon = self.view_mode == "blog" and "check" or false,
+                              callback = function()
+                                  self.view_mode = "blog"
+                                  self:saveSettings()
+                              end },
+                            }
+                        end)
+                    end,
+                },
+                SettingsRow:new{
+                    width = row_w, height = row_h, icon = "move.up", title = _("Order by"), show_parent = self,
+                    on_tap = function()
+                        local options = {
+                            { "date_added", _("Date added") },
+                            { "date_published", _("Date published") },
+                            { "feed", _("Feed") },
+                            { "name", _("Name") },
+                            { "random", _("Random") },
+                            { "read", _("Read") },
+                            { "unread", _("Unread") },
+                        }
+                        local build_items = function()
+                            local items = {}
+                        for _, opt in ipairs(options) do
+                            local row_value, row_label = opt[1], opt[2]
+                            table.insert(items, {
+                                name = row_label,
+                                right_icon = normalize_order_by(self.order_by) == row_value and "check" or false,
+                                callback = function()
+                                    if row_value == "random" then
+                                        self:_clearRandomOrder()
+                                    end
+                                    self.order_by = row_value
+                                    self:saveSettings()
+                                end,
+                            })
+                        end
+                            return items
+                        end
+                        self:_showOptionScreen(_("Order by"), build_items)
+                    end,
+                },
+                SettingsRow:new{
+                    width = row_w, height = row_h, icon = "funnel", title = _("Feed filtering"), show_parent = self,
+                    on_tap = function()
+                        local active_src = nil
+                        if self.active_filter and self.active_filter.kind == "source" then
+                            active_src = self.active_filter.value
+                        end
+                        local build_items = function()
+                            local items = {
+                            { name = _("All feeds"),
+                              right_icon = active_src == nil and "check" or false,
+                              callback = function()
+                                  self.active_filter = nil
+                                  self:saveSettings()
+                              end },
+                        }
+                        for _, src in ipairs(self:listSources()) do
+                            local row_value = src.name
+                            table.insert(items, {
+                                name = row_value, icon = "book.opened",
+                                right_icon = active_src == row_value and "check" or false,
+                                callback = function()
+                                    self.active_filter = { kind = "source", value = row_value }
+                                    self:saveSettings()
+                                end,
+                            })
+                        end
+                            return items
+                        end
+                        self:_showOptionScreen(_("Feed filtering"), build_items)
+                    end,
+                },
+            }
+            return entries, row_h * #entries
         end
         local initial_children, initial_content_h = build_scroll_children()
         scroll_container = ScrollableContainer:new{
@@ -4121,39 +4200,33 @@ function AlfaFeed:openViewFilterDialog()
         }
         enable_scroll(scroll_container)
         frame_content = VerticalGroup:new{
-            header_row,
+            top_bar,
             LineWidget:new{
                 dimen = Geom:new{ w = row_w, h = sep_h },
                 background = Blitbuffer.COLOR_GRAY,
             },
             scroll_container,
         }
-        local frame = FrameContainer:new{
-            padding = frame_padding,
-            bordersize = frame_border,
-            radius = Size.radius.window,
-            background = Blitbuffer.COLOR_WHITE,
-            frame_content,
-        }
         dialog = InputContainer:new{
             dimen = Geom:new{ x = 0, y = 0, w = screen_w, h = screen_h },
-            ges_events = { TapClose = { GestureRange:new{ ges = "tap", range = Geom:new{ x = 0, y = 0, w = screen_w, h = screen_h } } } },
-            CenterContainer:new{
-                dimen = Geom:new{ w = screen_w, h = screen_h },
-                frame,
+            covers_fullscreen = true,
+            FrameContainer:new{
+                padding = 0,
+                bordersize = 0,
+                background = Blitbuffer.COLOR_WHITE,
+                width = screen_w,
+                height = screen_h,
+                frame_content,
             },
         }
         self._filter_dialog = dialog
         dialog._alfafeed_filter_dialog = true
-        dialog.onTapClose = function(_, _, ges)
-        if ges and ges.pos and frame.dimen and frame.dimen:contains(ges.pos) then
-            return true
+        if self.screen_widget then
+            UIManager:close(self.screen_widget)
+            self.screen_widget = nil
         end
-        close_filter_dialog()
-        self:refresh()
-            return true
-        end
-        show_modal(dialog)
+        self.filters_widget = dialog
+        UIManager:show(dialog)
     end
 
 function AlfaFeed:isNewsEpub(path)

@@ -317,6 +317,7 @@ local function new_instance(file)
     local inst = setmetatable({}, { __index = AlfaFeed })
     inst.news_dir = tmpbase .. "/"
     inst.view_mode = "list"
+    inst.order_by = "date_added"
     inst.active_filter = nil
     inst.category_map = { by_source = {}, categories = {} }
     inst.nav_stack = {}
@@ -936,7 +937,7 @@ check("form toggle flips in place without rebuild and persists", function()
     return true
 end)
 
-check("filter dialog picker opens on section tap", function()
+check("filters screen entries open sub-screens, feed selection applies", function()
     UIManager:reset()
     write_test_opml()
     local inst = new_instance(bfile)
@@ -952,29 +953,14 @@ check("filter dialog picker opens on section tap", function()
         end
         return sources
     end
-    local function find_row(root, label)
+    local function find_titled(root, label)
         local seen = {}
-        local function subtree_has_text(node, seen2)
-            if type(node) ~= "table" or seen2[node] then
-                return false
-            end
-            seen2[node] = true
-            if node.text == label then
-                return true
-            end
-            for _, child in pairs(node) do
-                if type(child) == "table" and subtree_has_text(child, seen2) then
-                    return true
-                end
-            end
-            return false
-        end
         local function walk(node)
             if type(node) ~= "table" or seen[node] then
                 return nil
             end
             seen[node] = true
-            if type(node.onTap) == "function" and subtree_has_text(node, {}) then
+            if node.title == label and type(node.onTap) == "function" then
                 return node
             end
             for _, child in pairs(node) do
@@ -989,36 +975,73 @@ check("filter dialog picker opens on section tap", function()
         end
         return walk(root)
     end
+    local function tap_back_chevron(screen)
+        local seen = {}
+        local function walk(node)
+            if type(node) ~= "table" or seen[node] then
+                return nil
+            end
+            seen[node] = true
+            if node.icon == "chevron.left" and type(node.callback) == "function" then
+                return node
+            end
+            for key, child in pairs(node) do
+                if key ~= "show_parent" and key ~= "ui" and type(child) == "table" then
+                    local found = walk(child)
+                    if found then
+                        return found
+                    end
+                end
+            end
+            return nil
+        end
+        local chevron = walk(screen)
+        expect(chevron ~= nil, "back chevron not found")
+        chevron.callback()
+    end
+    local function tap_row(row)
+        local ok, err = pcall(function()
+            if row.on_tap then
+                row.on_tap()
+            else
+                row.onTap(row, nil, { pos = row.dimen })
+            end
+        end)
+        if not ok then
+            error("tap failed title=" .. tostring(row.title) .. " dimen=" .. tostring(row.dimen ~= nil)
+                .. " err=" .. tostring(err))
+        end
+    end
+    inst:showAllArticles()
     inst:openViewFilterDialog()
     UIManager:flush()
     local dialog = UIManager:getTopmostVisibleWidget()
-    expect(dialog ~= nil, "filter dialog not shown")
-    expect(find_row(dialog, "src1") == nil, "source row visible in filter dialog")
-    local header = find_row(dialog, "Source folders")
-    expect(header ~= nil, "source folders row missing")
-    expect(find_row(dialog, "Folders") == nil, "folders view badge still present")
-    find_row(dialog, "List").onTap()
+    expect(dialog ~= nil, "filters screen not shown")
+    expect(inst.screen_widget == nil, "list screen still open under filters screen")
+    expect(inst.filters_widget == dialog, "filters screen widget not recorded")
+    expect(find_titled(dialog, "View") ~= nil, "view entry missing")
+    expect(find_titled(dialog, "Order by") ~= nil, "order by entry missing")
+    expect(find_titled(dialog, "Feed filtering") ~= nil, "feed filtering entry missing")
+    expect(find_titled(dialog, "src1") == nil, "feed rows visible on main filters screen")
+    tap_row(find_titled(dialog, "View"))
     UIManager:flush()
-    local after_badge = UIManager:getTopmostVisibleWidget()
-    expect(after_badge == dialog, "filter dialog closed on view mode tap")
-    expect(inst.view_mode == "list", "view mode not changed by badge tap")
-    header = find_row(dialog, "Source folders")
-    header.onTap()
+    local view_screen = inst._option_screen
+    expect(view_screen ~= nil and UIManager:getTopmostVisibleWidget() == view_screen, "view sub-screen not shown")
+    expect(inst.filters_widget == dialog, "main filters lost under view sub-screen")
+    local list_row = find_titled(view_screen, "List")
+    local blog_row = find_titled(view_screen, "Blog cards")
+    expect(list_row ~= nil and blog_row ~= nil, "view options missing in sub-screen")
+    expect(list_row.right_icon == "check", "list not checked in view sub-screen")
+    expect(blog_row.right_icon == false, "blog cards wrongly checked in view sub-screen")
+    tap_row(blog_row)
     UIManager:flush()
-    local picker = UIManager:getTopmostVisibleWidget()
-    expect(picker ~= nil and picker ~= dialog, "picker modal not opened on section tap")
-    expect(find_row(picker, "src1") ~= nil, "source row missing in picker")
-    expect(find_row(picker, "Search") ~= nil, "search row missing in picker")
-    local back = find_row(picker, "Back")
-    expect(back ~= nil, "back button missing in picker")
-    back.onTap()
+    expect(inst.view_mode == "blog", "view mode not changed by blog tap")
+    expect(inst._option_screen ~= nil, "view sub-screen closed on option tap")
+    expect(find_titled(inst._option_screen, "Blog cards").right_icon == "check",
+        "blog cards not checked after tap")
+    tap_back_chevron(inst._option_screen)
     UIManager:flush()
-    expect(UIManager:getTopmostVisibleWidget() == dialog, "back did not return to filter dialog")
-    header = find_row(dialog, "Source folders")
-    header.onTap()
-    UIManager:flush()
-    picker = UIManager:getTopmostVisibleWidget()
-    expect(picker ~= nil and picker ~= dialog, "picker not reopened after back")
+    expect(inst._option_screen == nil and inst.filters_widget == dialog, "not back at filters main after view back")
     local dialog_count = 0
     local function stack_has_text(node, seen2)
         if type(node) ~= "table" or seen2[node] then
@@ -1041,37 +1064,42 @@ check("filter dialog picker opens on section tap", function()
             dialog_count = dialog_count + 1
         end
     end
-    expect(dialog_count == 1, "filter dialog duplicated on stack")
+    expect(dialog_count == 1, "filters screen duplicated on stack")
     inst:openViewFilterDialog()
     UIManager:flush()
-    expect(UIManager:getTopmostVisibleWidget() == picker, "filter dialog duplicated on re-entry")
+    expect(UIManager:getTopmostVisibleWidget() == inst.filters_widget, "filters screen duplicated on re-entry")
     local inst2 = new_instance(bfile)
+    inst2.listSources = inst.listSources
     inst2:openViewFilterDialog()
     UIManager:flush()
-    expect(UIManager:getTopmostVisibleWidget() == picker, "filter dialog duplicated from second instance")
-    find_row(picker, "src1").onTap()
+    expect(UIManager:getTopmostVisibleWidget() == inst.filters_widget,
+        "filters screen duplicated from second instance")
+    tap_row(find_titled(inst.filters_widget, "Feed filtering"))
+    UIManager:flush()
+    local feed_screen = inst._option_screen
+    expect(feed_screen ~= nil and UIManager:getTopmostVisibleWidget() == feed_screen, "feed sub-screen not shown")
+    expect(find_titled(feed_screen, "src1") ~= nil, "first feed row missing in sub-screen")
+    expect(find_titled(feed_screen, "src12") ~= nil, "last feed row missing in sub-screen")
+    local all_row = find_titled(feed_screen, "All feeds")
+    expect(all_row ~= nil and all_row.right_icon == "check", "all feeds not checked by default")
+    tap_row(find_titled(feed_screen, "src1"))
     UIManager:flush()
     expect(inst.active_filter ~= nil and inst.active_filter.kind == "source" and inst.active_filter.value == "src1", "source filter not applied")
-    expect(UIManager:getTopmostVisibleWidget() ~= picker, "picker still open after select")
-    inst:openViewFilterDialog()
+    expect(inst._option_screen ~= nil, "feed sub-screen closed on option tap")
+    tap_back_chevron(inst._option_screen)
     UIManager:flush()
-    local dialog2 = UIManager:getTopmostVisibleWidget()
-    expect(dialog2 ~= nil and dialog2 ~= dialog, "filter dialog not reopened after apply")
-    find_row(dialog2, "Source folders: src1").onTap()
+    expect(inst._option_screen == nil and inst.filters_widget == dialog, "not back at filters main after feed back")
+    tap_row(find_titled(inst.filters_widget, "Feed filtering"))
     UIManager:flush()
-    local src_picker = UIManager:getTopmostVisibleWidget()
-    expect(src_picker ~= nil and src_picker ~= dialog2, "sources picker not opened")
-    expect(find_row(src_picker, "✓ src1") ~= nil, "page 1 active source missing")
-    expect(find_row(src_picker, "src6") == nil, "page 1 shows sixth source")
-    find_row(src_picker, "Next").onTap()
+    local feed_screen2 = inst._option_screen
+    expect(find_titled(feed_screen2, "src1").right_icon == "check", "active feed not checked on reopen")
+    tap_row(find_titled(feed_screen2, "All feeds"))
     UIManager:flush()
-    local page2_picker = UIManager:getTopmostVisibleWidget()
-    expect(find_row(page2_picker, "src6") ~= nil, "page 2 sixth source missing")
-    expect(find_row(page2_picker, "✓ src1") == nil, "page 2 shows first source")
-    find_row(page2_picker, "Prev").onTap()
+    expect(inst.active_filter == nil, "all feeds did not clear filter")
+    expect(inst._option_screen ~= nil, "feed sub-screen closed on all feeds tap")
+    tap_back_chevron(inst._option_screen)
     UIManager:flush()
-    local page1_picker = UIManager:getTopmostVisibleWidget()
-    expect(find_row(page1_picker, "✓ src1") ~= nil, "prev did not return to page 1")
+    expect(inst._option_screen == nil and inst.filters_widget == dialog, "not back at filters main after all feeds back")
     return true
 end)
 
@@ -2311,6 +2339,305 @@ check("read state sync queues locally opened healed articles", function()
     expect(#queued == 1 and queued[1] == "tag:opened",
         "sweep queued=" .. table.concat(queued, ","))
     expect(flushed == 1, "sweep did not flush: " .. flushed)
+    return true
+end)
+
+check("order by options sort fixture list", function()
+    local root = tmpbase .. "/orderroot"
+    os.execute("mkdir -p " .. root .. "/BetaFeed " .. root .. "/AlphaFeed")
+    local fixture = {
+        { feed = "BetaFeed", name = "banana.epub", mtime = 5000 },
+        { feed = "BetaFeed", name = "apple.epub", mtime = 3000 },
+        { feed = "AlphaFeed", name = "cherry.epub", mtime = 4000 },
+        { feed = "AlphaFeed", name = "date.epub", mtime = 1000 },
+    }
+    dir_children[root] = { "BetaFeed", "AlphaFeed" }
+    dirset[root] = true
+    dir_children[root .. "/BetaFeed"] = { "banana.epub", "apple.epub" }
+    dir_children[root .. "/AlphaFeed"] = { "cherry.epub", "date.epub" }
+    dirset[root .. "/BetaFeed"] = true
+    dirset[root .. "/AlphaFeed"] = true
+    for _, f in ipairs(fixture) do
+        local p = root .. "/" .. f.feed .. "/" .. f.name
+        local fh = io.open(p, "w")
+        fh:write("x")
+        fh:close()
+        file_mtime[p] = f.mtime
+    end
+    local function collect_titles(order_value, with_published)
+        local inst = new_instance(bfile)
+        inst.path = script_dir .. "/.."
+        inst.news_dir = root .. "/"
+        inst.order_by = order_value
+        inst.settings = {
+            data = { opened_articles = { [root .. "/AlphaFeed/cherry.epub"] = true } },
+            readSetting = function(self, key) return self.data[key] end,
+            saveSetting = function(self, key, value) self.data[key] = value end,
+            flush = function() end,
+        }
+        if with_published then
+            inst.loadSyncPlugin = function()
+                return {
+                    sources = {},
+                    cache = {
+                        { published_at = "Thu, 27 Aug 2026 03:50:00 -0600", _path = root .. "/BetaFeed/banana.epub" },
+                        { published_at = "Fri, 28 Aug 2026 09:50:00 GMT", _path = root .. "/BetaFeed/apple.epub" },
+                        { published_at = "2026-08-27T09:50:00Z", _path = root .. "/AlphaFeed/cherry.epub" },
+                    },
+                    epub_path = function(_, article) return article._path end,
+                }
+            end
+        end
+        local items = inst:collectAllArticles()
+        local titles = {}
+        for _, item in ipairs(items) do
+            table.insert(titles, item.title)
+        end
+        return table.concat(titles, ",")
+    end
+    expect(collect_titles("date_added") == "banana,cherry,apple,date",
+        "date_added order: " .. collect_titles("date_added"))
+    expect(collect_titles("date_published", true) == "apple,banana,cherry,date",
+        "date_published order: " .. collect_titles("date_published", true))
+    expect(collect_titles("feed") == "cherry,date,banana,apple",
+        "feed order: " .. collect_titles("feed"))
+    expect(collect_titles("name") == "apple,banana,cherry,date",
+        "name order: " .. collect_titles("name"))
+    expect(collect_titles("read") == "cherry,banana,apple,date",
+        "read order: " .. collect_titles("read"))
+    expect(collect_titles("unread") == "banana,apple,date,cherry",
+        "unread order: " .. collect_titles("unread"))
+    expect(AlfaFeed._parse_published_epoch("Thu, 27 Aug 2026 03:50:00 -0600") == 1787824200,
+        "rfc822 epoch mismatch: " .. tostring(AlfaFeed._parse_published_epoch("Thu, 27 Aug 2026 03:50:00 -0600")))
+    expect(AlfaFeed._parse_published_epoch("2026-08-27T09:50:00Z") == 1787824200,
+        "iso epoch mismatch: " .. tostring(AlfaFeed._parse_published_epoch("2026-08-27T09:50:00Z")))
+    expect(AlfaFeed._normalize_order_by("bogus") == "random", "bogus order not normalized to random")
+    expect(AlfaFeed._normalize_order_by(nil) == "random", "nil order not normalized to random")
+    local randomized = collect_titles("random")
+    local sorted = {}
+    for title in randomized:gmatch("[^,]+") do
+        table.insert(sorted, title)
+    end
+    table.sort(sorted)
+    expect(table.concat(sorted, ",") == "apple,banana,cherry,date",
+        "random order not a permutation: " .. randomized)
+    return true
+end)
+
+check("order by dialog default random, tap applies and persists, defaults resets", function()
+    UIManager:reset()
+    write_test_opml()
+    local inst = new_instance(bfile)
+    inst.path = script_dir .. "/.."
+    inst.order_by = nil
+    inst.settings = {
+        data = {},
+        readSetting = function(self, key) return self.data[key] end,
+        saveSetting = function(self, key, value) self.data[key] = value end,
+        flush = function() end,
+    }
+    inst.refresh = function() end
+    inst.listSources = function() return {} end
+    inst:showAllArticles()
+    expect(inst.screen_widget ~= nil, "list screen not shown before filters")
+    local function find_titled(root, label)
+        local seen = {}
+        local function walk(node)
+            if type(node) ~= "table" or seen[node] then
+                return nil
+            end
+            seen[node] = true
+            if node.title == label and type(node.onTap) == "function" then
+                return node
+            end
+            for _, child in pairs(node) do
+                if type(child) == "table" then
+                    local found = walk(child)
+                    if found then
+                        return found
+                    end
+                end
+            end
+            return nil
+        end
+        return walk(root)
+    end
+    local function tap_back_chevron(screen)
+        local seen = {}
+        local function walk(node)
+            if type(node) ~= "table" or seen[node] then
+                return nil
+            end
+            seen[node] = true
+            if node.icon == "chevron.left" and type(node.callback) == "function" then
+                return node
+            end
+            for key, child in pairs(node) do
+                if key ~= "show_parent" and key ~= "ui" and type(child) == "table" then
+                    local found = walk(child)
+                    if found then
+                        return found
+                    end
+                end
+            end
+            return nil
+        end
+        local chevron = walk(screen)
+        expect(chevron ~= nil, "back chevron not found")
+        chevron.callback()
+    end
+    local function tap_row(row)
+        local ok, err = pcall(function()
+            if row.on_tap then
+                row.on_tap()
+            else
+                row.onTap(row, nil, { pos = row.dimen })
+            end
+        end)
+        if not ok then
+            error("tap failed title=" .. tostring(row.title) .. " dimen=" .. tostring(row.dimen ~= nil)
+                .. " err=" .. tostring(err))
+        end
+    end
+    inst:openViewFilterDialog()
+    UIManager:flush()
+    local dialog = UIManager:getTopmostVisibleWidget()
+    expect(dialog ~= nil, "filter dialog not shown for order by")
+    expect(inst.screen_widget == nil, "list screen still open under filters screen")
+    expect(inst.filters_widget == dialog, "filters screen widget not recorded")
+    expect(inst.filters_widget[1] ~= nil and inst.filters_widget[1].height == ScreenStub:getHeight()
+        and inst.filters_widget[1].background ~= nil,
+        "filters screen backdrop not opaque full-height")
+    expect(find_titled(dialog, "View") ~= nil, "view entry missing")
+    expect(find_titled(dialog, "Order by") ~= nil, "order by entry missing")
+    expect(find_titled(dialog, "Feed filtering") ~= nil, "feed filtering entry missing")
+    tap_row(find_titled(dialog, "Order by"))
+    UIManager:flush()
+    local order_screen = inst._option_screen
+    expect(order_screen ~= nil and UIManager:getTopmostVisibleWidget() == order_screen, "order sub-screen not shown")
+    expect(find_titled(order_screen, "Date added") ~= nil, "date added option missing")
+    expect(find_titled(order_screen, "Date published") ~= nil, "date published option missing")
+    expect(find_titled(order_screen, "Feed") ~= nil, "feed option missing")
+    expect(find_titled(order_screen, "Name") ~= nil, "name option missing")
+    expect(find_titled(order_screen, "Read") ~= nil, "read option missing")
+    expect(find_titled(order_screen, "Unread") ~= nil, "unread option missing")
+    local random_row = find_titled(order_screen, "Random")
+    expect(random_row ~= nil and random_row.right_icon == "check", "random not selected by default")
+    tap_row(find_titled(order_screen, "Name"))
+    UIManager:flush()
+    expect(inst._option_screen ~= nil, "order sub-screen closed on option tap")
+    expect(find_titled(inst._option_screen, "Name").right_icon == "check", "name not checked after tap")
+    expect(inst.order_by == "name", "order not applied on tap: " .. tostring(inst.order_by))
+    expect(inst.settings.data.order_by == "name",
+        "order not persisted: " .. tostring(inst.settings.data.order_by))
+    tap_back_chevron(inst._option_screen)
+    UIManager:flush()
+    expect(inst._option_screen == nil and inst.filters_widget == dialog, "not back at filters main after order back")
+    local nav = inst._filters_nav_widgets
+    expect(nav ~= nil and nav.left[2] ~= nil and nav.left[2][1] ~= nil
+        and nav.left[2][1].file ~= nil and nav.left[2][1].file:match("icons/refresh%.svg$"),
+        "defaults navbar icon missing")
+    nav.left[2].onTap()
+    UIManager:flush()
+    local confirm = UIManager:getTopmostVisibleWidget()
+    expect(confirm ~= nil and confirm ~= inst.filters_widget and confirm.ok_text == "Reset"
+        and type(confirm.ok_callback) == "function",
+        "defaults confirmation modal missing")
+    UIManager:close(confirm)
+    UIManager:flush()
+    expect(inst.order_by == "name", "cancelled defaults reset changed order: " .. tostring(inst.order_by))
+    expect(inst.filters_widget ~= nil, "filters screen closed on cancelled defaults")
+    nav.left[2].onTap()
+    UIManager:flush()
+    local confirm2 = UIManager:getTopmostVisibleWidget()
+    expect(confirm2 ~= nil and confirm2.ok_text == "Reset" and type(confirm2.ok_callback) == "function",
+        "defaults reset confirmation missing on second tap")
+    confirm2.ok_callback()
+    UIManager:flush()
+    expect(inst.order_by == "random", "defaults did not reset order: " .. tostring(inst.order_by))
+    expect(inst.settings.data.order_by == "random",
+        "defaults order not persisted: " .. tostring(inst.settings.data.order_by))
+    inst:openViewFilterDialog()
+    UIManager:flush()
+    tap_row(find_titled(inst.filters_widget, "Order by"))
+    UIManager:flush()
+    local close_btn = nil
+    local function find_close(node, seen)
+        if type(node) ~= "table" or seen[node] then
+            return nil
+        end
+        seen[node] = true
+        if node.icon == "close" and type(node.callback) == "function" then
+            return node
+        end
+        for key, child in pairs(node) do
+            if key ~= "show_parent" and key ~= "ui" and type(child) == "table" then
+                local found = find_close(child, seen)
+                if found then
+                    return found
+                end
+            end
+        end
+        return nil
+    end
+    close_btn = find_close(inst._option_screen, {})
+    expect(close_btn ~= nil, "option close button not found")
+    close_btn.callback()
+    UIManager:flush()
+    expect(inst._option_screen == nil and inst.filters_widget == nil, "option close did not go straight home")
+    return true
+end)
+
+check("random order stable across collects until cleared, seeds differ", function()
+    local root = tmpbase .. "/orderroot"
+    local function titles_of(inst)
+        local titles = {}
+        for _, item in ipairs(inst:collectAllArticles()) do
+            table.insert(titles, item.title)
+        end
+        return table.concat(titles, ",")
+    end
+    local stub_settings = {
+        data = {},
+        readSetting = function(self, key) return self.data[key] end,
+        saveSetting = function(self, key, value) self.data[key] = value end,
+        flush = function() end,
+    }
+    local inst = new_instance(bfile)
+    inst.path = script_dir .. "/.."
+    inst.news_dir = root .. "/"
+    inst.order_by = "random"
+    inst.settings = stub_settings
+    local function assert_no_adjacent(items, label)
+        for i = 2, #items do
+            expect(items[i].source ~= items[i - 1].source,
+                label .. " repeats feed at " .. i .. ": " .. tostring(items[i].source))
+        end
+    end
+    local first = titles_of(inst)
+    expect(stub_settings.data.random_order ~= nil and #stub_settings.data.random_order == 4,
+        "random order not persisted: " .. tostring(stub_settings.data.random_order and #stub_settings.data.random_order))
+    local inst2 = new_instance(bfile)
+    inst2.path = script_dir .. "/.."
+    inst2.news_dir = root .. "/"
+    inst2.order_by = "random"
+    inst2.settings = stub_settings
+    expect(titles_of(inst2) == first, "random order changed across instances: " .. titles_of(inst2) .. " vs " .. first)
+    assert_no_adjacent(inst:collectAllArticles(), "stable random")
+    expect(AlfaFeed._random_seed_value() ~= AlfaFeed._random_seed_value(), "random seeds identical")
+    inst:_clearRandomOrder()
+    expect(stub_settings.data.random_order == nil, "random order not cleared")
+    local reshuffled = titles_of(inst)
+    local sorted = {}
+    for title in reshuffled:gmatch("[^,]+") do
+        table.insert(sorted, title)
+    end
+    table.sort(sorted)
+    expect(table.concat(sorted, ",") == "apple,banana,cherry,date",
+        "reshuffled order not a permutation: " .. reshuffled)
+    expect(stub_settings.data.random_order ~= nil and #stub_settings.data.random_order == 4,
+        "random order not re-persisted after clear")
+    assert_no_adjacent(inst:collectAllArticles(), "reshuffled random")
     return true
 end)
 

@@ -79,6 +79,11 @@ EOF
             echo "FAIL [home_relocate1] result assertions"
             return 1
         fi
+    elif [ "$scenario" = "order_by" ]; then
+        if ! grep -qx "driver_ok=true" "$home_dir/result.txt" || ! grep -qx "order_section_found=true" "$home_dir/result.txt" || ! grep -qx "view_section_found=true" "$home_dir/result.txt" || ! grep -qx "filters_bg_full=true" "$home_dir/result.txt" || ! grep -qx "random_default_selected=true" "$home_dir/result.txt" || ! grep -qx "stays_on_option_screen=true" "$home_dir/result.txt" || ! grep -qx "back_at_main_after_back=true" "$home_dir/result.txt" || ! grep -qx "name_applied=true" "$home_dir/result.txt" || ! grep -qx "order_persisted=true" "$home_dir/result.txt" || ! grep -qx "list_sorted_name=true" "$home_dir/result.txt" || ! grep -qx "name_selected_after_reopen=true" "$home_dir/result.txt" || ! grep -qx "close_home_from_option=true" "$home_dir/result.txt"; then
+            echo "FAIL [order_by] result assertions"
+            return 1
+        fi
     elif [ "$scenario" = "sync_failures" ]; then
         if ! grep -qx "driver_ok=true" "$home_dir/result.txt" || ! grep -qx "failure_line_found=true" "$home_dir/result.txt"; then
             echo "FAIL [sync_failures] result assertions"
@@ -145,7 +150,7 @@ EOF
             return 1
         fi
     elif [ "$scenario" = "filter_scroll" ]; then
-        if ! grep -qx "driver_ok=true" "$home_dir/result.txt" || ! grep -qx "picker_found=true" "$home_dir/result.txt" || ! grep -qx "header_found=true" "$home_dir/result.txt" || ! grep -qx "search_found=true" "$home_dir/result.txt" || ! grep -qx "back_found=true" "$home_dir/result.txt" || ! grep -qx "page1_first=true" "$home_dir/result.txt" || ! grep -qx "page1_sixth_absent=true" "$home_dir/result.txt" || ! grep -qx "page2_sixth=true" "$home_dir/result.txt" || ! grep -qx "page1_back=true" "$home_dir/result.txt" || ! grep -qx "dialog_count=1" "$home_dir/result.txt"; then
+        if ! grep -qx "driver_ok=true" "$home_dir/result.txt" || ! grep -qx "header_found=true" "$home_dir/result.txt" || ! grep -qx "feed_first_row=true" "$home_dir/result.txt" || ! grep -qx "feed_last_row=true" "$home_dir/result.txt" || ! grep -qx "all_feeds_found=true" "$home_dir/result.txt" || ! grep -qx "filter_applied=true" "$home_dir/result.txt" || ! grep -qx "stays_on_feed_screen=true" "$home_dir/result.txt" || ! grep -qx "back_at_main_after_tap=true" "$home_dir/result.txt" || ! grep -qx "selected_inline_after_reopen=true" "$home_dir/result.txt"; then
             echo "FAIL [filter_scroll] result assertions"
             return 1
         fi
@@ -155,7 +160,7 @@ EOF
 }
 
 OVERALL=0
-for scenario in ${ALFAFEED_E2E_SCENARIOS:-kept complete form_keyboard pagination_footer filter_scroll summary_ok account_sync opml_import chooser_server picker_add invalid_url picker_pages home_relocate1}; do
+for scenario in ${ALFAFEED_E2E_SCENARIOS:-kept complete form_keyboard pagination_footer filter_scroll summary_ok account_sync opml_import chooser_server picker_add invalid_url picker_pages home_relocate1 order_by}; do
     run_mode "$scenario" || OVERALL=1
 done
 exit $OVERALL
