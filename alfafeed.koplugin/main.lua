@@ -384,6 +384,9 @@ function Row:init()
     if self.show_image then
         left_w = math.floor(self.height * 0.78)
         local img = self.item and self.item.image_path and makeImage(self.item.image_path, left_w, left_w) or nil
+        if not img and self.icons_dir then
+            img = makeImage(self.icons_dir .. "/dummy-cover.svg", left_w, left_w)
+        end
         if img then
             left_widget = FrameContainer:new{
                 padding = 0,

@@ -482,6 +482,12 @@ function E2EDriver:runHomeRelocate1Scenario(config, lines, finish)
     inst.nav_stack = {}
     inst.screen_widget = nil
     inst.eoa_dialog = nil
+    for _, fname in ipairs({ "one.epub", "two.epub" }) do
+        os.execute("mkdir -p " .. config.news_dir .. "/FeedA")
+        local fh = io.open(config.news_dir .. "/FeedA/" .. fname, "w")
+        fh:write("x")
+        fh:close()
+    end
     inst:showAllArticles()
     local screen = inst.screen_widget
     table.insert(lines, "screen_shown=" .. tostring(screen ~= nil))
@@ -552,6 +558,23 @@ function E2EDriver:runHomeRelocate1Scenario(config, lines, finish)
             local ndots = screen.nav_widgets and screen.nav_widgets.center_dots
                 and #screen.nav_widgets.center_dots or 0
             table.insert(lines, "center_dots_found=" .. tostring(ndots == 2))
+            local dummy_found = false
+            local function walk_dummy(node, seen2)
+                if type(node) ~= "table" or seen2[node] then
+                    return
+                end
+                seen2[node] = true
+                if type(node.file) == "string" and node.file:match("dummy%-cover%.svg$") then
+                    dummy_found = true
+                end
+                for key, child in pairs(node) do
+                    if key ~= "show_parent" and key ~= "ui" and type(child) == "table" then
+                        walk_dummy(child, seen2)
+                    end
+                end
+            end
+            walk_dummy(screen, {})
+            table.insert(lines, "dummy_cover_found=" .. tostring(dummy_found))
             table.insert(lines, "home_edge_reduced=" .. tostring(
                 screen.nav_widgets ~= nil and screen.nav_widgets.edge_w == Screen:scaleBySize(6)))
             table.insert(lines, "home_title_absent=" .. tostring(title_absent))
