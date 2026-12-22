@@ -394,20 +394,21 @@ function Row:onHold(_, ges)
 end
 
 local function fileIcon(icon_name, w, h, base_path)
-    if icon_name == "refresh" then
-        local path = base_path and (base_path .. "/icons/refresh.svg")
+    if icon_name == "refresh" or icon_name == "funnel" then
+        local path = base_path and (base_path .. "/icons/" .. icon_name .. ".svg")
         local widget = path and makeImage(path, w, h)
         if widget then
             return widget
         end
-        return IconWidget:new{ icon = "cre.render.reload", width = w, height = h, alpha = true }
+        local fallback = icon_name == "refresh" and "cre.render.reload" or "appbar.menu"
+        return IconWidget:new{ icon = fallback, width = w, height = h, alpha = true }
     end
     return IconWidget:new{ icon = icon_name, width = w, height = h, alpha = true }
 end
 
 local function iconBtn(icon, cb, parent)
     local btn_size = Size.item.height_default
-    if icon == "refresh" then
+    if icon == "refresh" or icon == "funnel" then
         local base_path = parent and (parent.path or (parent.show_parent and parent.show_parent.path))
         if not base_path then
             base_path = DataStorage:getDataDir() .. "/plugins/alfafeed.koplugin"
@@ -434,7 +435,9 @@ local function buildNavBar(opts)
     local pad = Size.padding.large
     local top_h = Size.item.height_large + Size.padding.small
     local gap_w = Screen:scaleBySize(16)
-    local edge_w = Screen:scaleBySize(20)
+    local center_gap_w = Screen:scaleBySize(30)
+    local edge_w = opts.edge_w or Screen:scaleBySize(20)
+    local dot_widgets = {}
     local function wrapCallback(action)
         return function()
             if action.callback then action.callback() end
@@ -476,23 +479,36 @@ local function buildNavBar(opts)
         return iconBtn(action.icon, wrapCallback(action), opts.show_parent)
     end
     local close_widget
-    local function renderSide(actions, edge_first)
+    local function renderSide(actions, left_edge, right_edge, dot_separators)
         local children = {}
         local rendered = {}
-        if edge_first then table.insert(children, HorizontalSpan:new{ width = edge_w }) end
+        if left_edge then table.insert(children, HorizontalSpan:new{ width = edge_w }) end
         for idx_, action in ipairs(actions or {}) do
-            if idx_ > 1 then table.insert(children, HorizontalSpan:new{ width = gap_w }) end
+            if idx_ > 1 then
+                if dot_separators then
+                    table.insert(children, HorizontalSpan:new{ width = center_gap_w })
+                    local dot = TextWidget:new{
+                        text = "·",
+                        face = Font:getFace("smallinfofont"),
+                    }
+                    table.insert(children, dot)
+                    table.insert(dot_widgets, dot)
+                    table.insert(children, HorizontalSpan:new{ width = center_gap_w })
+                else
+                    table.insert(children, HorizontalSpan:new{ width = gap_w })
+                end
+            end
             local widget = renderAction(action)
             table.insert(children, widget)
             table.insert(rendered, widget)
             if action.id == "close" then close_widget = widget end
         end
-        if not edge_first then table.insert(children, HorizontalSpan:new{ width = edge_w }) end
+        if right_edge then table.insert(children, HorizontalSpan:new{ width = edge_w }) end
         children.align = "center"
         return HorizontalGroup:new(children), rendered
     end
-    local left_group, left_widgets = renderSide(opts.left, true)
-    local right_group, right_widgets = renderSide(opts.right, false)
+    local left_group, left_widgets = renderSide(opts.left, true, false, false)
+    local right_group, right_widgets = renderSide(opts.right, false, true, false)
     local side_w = math.max(left_group:getSize().w, right_group:getSize().w)
     local title_w = sw - side_w*2 - pad*2
     local title_widget = TextWidget:new{
@@ -500,6 +516,10 @@ local function buildNavBar(opts)
         face = Font:getFace(opts.title_face or "smallinfofontbold", opts.title_size),
         max_width = title_w,
     }
+    local center_widget, center_widgets = title_widget, {}
+    if opts.center_actions and #opts.center_actions > 0 then
+        center_widget, center_widgets = renderSide(opts.center_actions, false, false, true)
+    end
     local top_bar = FrameContainer:new{
         padding = Size.padding.small,
         padding_left = pad,
@@ -509,11 +529,14 @@ local function buildNavBar(opts)
         HorizontalGroup:new{
             align = "center",
             LeftContainer:new{ dimen = Geom:new{ w = side_w, h = top_h }, left_group },
-            CenterContainer:new{ dimen = Geom:new{ w = title_w, h = top_h }, title_widget },
+            CenterContainer:new{ dimen = Geom:new{ w = title_w, h = top_h }, center_widget },
             RightContainer:new{ dimen = Geom:new{ w = side_w, h = top_h }, right_group },
         }
     }
-    return top_bar, close_widget, { left = left_widgets, right = right_widgets }
+    return top_bar, close_widget, {
+        left = left_widgets, right = right_widgets,
+        center = center_widgets, center_dots = dot_widgets, edge_w = edge_w,
+    }
 end
 
 local NewsScreen = InputContainer:extend{
@@ -529,6 +552,8 @@ local NewsScreen = InputContainer:extend{
     on_sync = nil,
     navbar_left = nil,
     navbar_right = nil,
+    footer_count = nil,
+    footer_filter = nil,
     show_parent = nil,
 }
 
@@ -549,20 +574,46 @@ function NewsScreen:build()
     local btn_size = Size.item.height_default
     local TopContainer = require("ui/widget/container/topcontainer")
 
+    local sync_action = { icon = "refresh", callback = function() if self.on_sync then self.on_sync() end end }
+    local search_action = {
+        icon = "appbar.search",
+        callback = function() if self.on_search then self.on_search() end end,
+    }
+    local settings_action = {
+        icon = "appbar.settings",
+        callback = function() if self.on_settings then self.on_settings() end end,
+    }
+    local close_action = {
+        icon = "close", id = "close",
+        callback = function() if self.on_close then self.on_close() end end,
+    }
+    local default_right, center_actions
+    if self.footer_filter then
+        center_actions = { sync_action, search_action, settings_action }
+        default_right = { close_action }
+    else
+        default_right = {
+            sync_action,
+            search_action,
+            {
+                icon = "funnel",
+                callback = function() if self.on_filter then self.on_filter() end end,
+            },
+            settings_action,
+            close_action,
+        }
+    end
+
     local nav_bar, nav_close, nav_widgets = buildNavBar({
         width = sw,
         title = self.title or "",
         show_parent = self,
+        edge_w = self.footer_filter and Screen:scaleBySize(6) or nil,
+        center_actions = center_actions,
         left = self.navbar_left or {
             { logo = self.logo_path, icon = "home", callback = function() if self.on_home then self.on_home() end end },
         },
-        right = self.navbar_right or {
-            { icon = "refresh", callback = function() if self.on_sync then self.on_sync() end end },
-            { icon = "appbar.search", callback = function() if self.on_search then self.on_search() end end },
-            { icon = "appbar.menu", callback = function() if self.on_filter then self.on_filter() end end },
-            { icon = "appbar.settings", callback = function() if self.on_settings then self.on_settings() end end },
-            { icon = "close", id = "close", callback = function() if self.on_close then self.on_close() end end },
-        },
+        right = self.navbar_right or default_right,
     })
     self.nav_widgets = nav_widgets
     self.close_button = nav_close
@@ -609,20 +660,44 @@ function NewsScreen:build()
         }
     end
 
+    local pager_group = HorizontalGroup:new{
+        align = "center",
+        iconBtn("chevron.left", function() self:gotoPage(self.page - 1) end, self),
+        HorizontalSpan:new{ width = pad },
+        TextWidget:new{ text = self.page .. " / " .. pages, face = Font:getFace("smallinfofont") },
+        HorizontalSpan:new{ width = pad },
+        iconBtn("chevron.right", function() self:gotoPage(self.page + 1) end, self),
+    }
+    local count_widget, filter_widget
+    local footer_inner = pager_group
+    if self.footer_filter then
+        count_widget = TextWidget:new{
+            text = tostring(self.footer_count or #all_items),
+            face = Font:getFace("smallinfofont"),
+        }
+        filter_widget = iconBtn("funnel", function() if self.on_filter then self.on_filter() end end, self)
+        local side_w = math.max(count_widget:getSize().w, btn_size)
+        local inner_w = sw - pad * 2
+        local left_section = LeftContainer:new{ dimen = Geom:new{ w = side_w, h = footer_h }, count_widget }
+        local center_section = CenterContainer:new{
+            dimen = Geom:new{ w = inner_w - side_w * 2, h = footer_h },
+            pager_group,
+        }
+        local right_section = RightContainer:new{ dimen = Geom:new{ w = side_w, h = footer_h }, filter_widget }
+        footer_inner = HorizontalGroup:new{ left_section, center_section, right_section }
+        self._footer_left = left_section
+        self._footer_center = center_section
+        self._footer_right = right_section
+    end
+    self.footer_widgets = { count = count_widget, filter = filter_widget, pager = pager_group }
+
     local footer = FrameContainer:new{
         padding = Size.padding.small,
         padding_left = pad,
         padding_right = pad,
         bordersize = 0,
         background = Blitbuffer.COLOR_WHITE,
-        HorizontalGroup:new{
-            align = "center",
-            iconBtn("chevron.left", function() self:gotoPage(self.page - 1) end, self),
-            HorizontalSpan:new{ width = pad },
-            TextWidget:new{ text = self.page .. " / " .. pages, face = Font:getFace("smallinfofont") },
-            HorizontalSpan:new{ width = pad },
-            iconBtn("chevron.right", function() self:gotoPage(self.page + 1) end, self),
-        }
+        footer_inner,
     }
 
     self[1] = FrameContainer:new{
@@ -1479,6 +1554,8 @@ function AlfaFeed:makeScreen(title, items, opts)
         on_sync = function() self:syncNow() end,
         navbar_left = opts.navbar_left,
         navbar_right = opts.navbar_right,
+        footer_count = opts.footer_count,
+        footer_filter = opts.footer_filter,
         compact_rows = opts.compact_rows,
         show_parent = self,
     }
@@ -3502,7 +3579,7 @@ end
 function AlfaFeed:showAllArticles(keep_stack)
     if not keep_stack then self.nav_stack = {{kind="all"}} end
     local items = self:collectAllArticles()
-    self:makeScreen(T(_("All articles · %1"), #items), items)
+    self:makeScreen("", items, { footer_count = #items, footer_filter = true })
 end
 
 function AlfaFeed:showSearchResults(query, keep_stack)

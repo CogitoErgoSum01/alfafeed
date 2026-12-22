@@ -2,11 +2,19 @@
 
 Every AlfaFeed screen's top bar comes from one shared builder
 (`buildNavBar` in `main.lua`): each screen declares its action set -
-home: logo or home glyph, title with item count, Sync, search, view
-mode, settings and close; settings: back, title (no count) and close;
-feeds list: back, title, Add source and close. Back returns to the
-parent screen (feeds list to settings, settings to the home list)
-without disturbing the navigation stack.
+home: logo or home glyph at left, Sync, search and settings centered
+in the top bar where the title was (no title label, dot separators
+with wide margins between the centered icons), close at right, with
+tightened outer edge margins on the home bar only,
+with the item count at the footer's left corner and the view-mode
+(filter) funnel button at the footer's right corner, the pagination
+chevrons and page indicator centered between them;
+settings: back, title (no count) and close; feeds list: back, title,
+Add source and close. Back returns to the parent screen (feeds list
+to settings, settings to the home list) without disturbing the
+navigation stack. Search results keep their title and the funnel
+button in the top bar; only the home list uses the centered actions
+and footer placement.
 
 The gear glyph (`appbar.settings`) in the top bar's right-side cluster
 opens a dedicated settings widget in place of the current AlfaFeed

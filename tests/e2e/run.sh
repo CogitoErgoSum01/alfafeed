@@ -74,6 +74,11 @@ EOF
             echo "FAIL [pagination_footer] result assertions"
             return 1
         fi
+    elif [ "$scenario" = "home_relocate1" ]; then
+        if ! grep -qx "driver_ok=true" "$home_dir/result.txt" || ! grep -qx "home_title_absent=true" "$home_dir/result.txt" || ! grep -qx "center_dots_found=true" "$home_dir/result.txt" || ! grep -qx "home_edge_reduced=true" "$home_dir/result.txt" || ! grep -qx "center_sync_top=true" "$home_dir/result.txt" || ! grep -qx "center_search_top=true" "$home_dir/result.txt" || ! grep -qx "center_settings_top=true" "$home_dir/result.txt" || ! grep -qx "old_menu_gone=true" "$home_dir/result.txt" || ! grep -qx "footer_count_bottom=true" "$home_dir/result.txt" || ! grep -qx "footer_filter_found=true" "$home_dir/result.txt" || ! grep -qx "filter_dialog_opened=true" "$home_dir/result.txt"; then
+            echo "FAIL [home_relocate1] result assertions"
+            return 1
+        fi
     elif [ "$scenario" = "sync_failures" ]; then
         if ! grep -qx "driver_ok=true" "$home_dir/result.txt" || ! grep -qx "failure_line_found=true" "$home_dir/result.txt"; then
             echo "FAIL [sync_failures] result assertions"
@@ -150,7 +155,7 @@ EOF
 }
 
 OVERALL=0
-for scenario in ${ALFAFEED_E2E_SCENARIOS:-kept complete form_keyboard pagination_footer filter_scroll summary_ok account_sync opml_import chooser_server picker_add invalid_url picker_pages}; do
+for scenario in ${ALFAFEED_E2E_SCENARIOS:-kept complete form_keyboard pagination_footer filter_scroll summary_ok account_sync opml_import chooser_server picker_add invalid_url picker_pages home_relocate1}; do
     run_mode "$scenario" || OVERALL=1
 done
 exit $OVERALL

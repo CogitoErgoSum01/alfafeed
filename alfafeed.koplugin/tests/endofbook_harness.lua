@@ -605,7 +605,7 @@ check("exit101 closeScreen with FileManager beneath does not force a new one", f
     return true
 end)
 
-check("nav73 home navbar declares home set with logo left and sync/search/view/settings/close right", function()
+check("nav73 home navbar declares home set with logo left and sync/search/settings/close right", function()
     UIManager:reset()
     local inst = new_instance(bfile)
     inst.path = script_dir .. "/.."
@@ -613,16 +613,61 @@ check("nav73 home navbar declares home set with logo left and sync/search/view/s
     local scr = inst.screen_widget
     expect(scr.nav_widgets ~= nil, "home navbar widgets not recorded")
     expect(scr.nav_widgets.left[1] ~= nil and scr.nav_widgets.left[1].onTap ~= nil, "home left is not the logo tap widget")
-    expect(scr.nav_widgets.right[1][1] ~= nil and scr.nav_widgets.right[1][1].file ~= nil and scr.nav_widgets.right[1][1].file:match("icons/refresh%.svg$"), "home right[1] not sync icon")
-    expect(scr.nav_widgets.right[2].icon == "appbar.search", "home right[2] not search")
-    expect(scr.nav_widgets.right[3].icon == "appbar.menu", "home right[3] not view mode")
-    expect(scr.nav_widgets.right[4].icon == "appbar.settings", "home right[4] not settings")
-    expect(scr.nav_widgets.right[5].icon == "close", "home right[5] not close")
-    expect(scr.close_button == scr.nav_widgets.right[5], "home close widget not captured")
-    scr.nav_widgets.right[5].callback()
+    expect(scr.nav_widgets.center ~= nil and #scr.nav_widgets.center == 3, "home center actions missing")
+    expect(scr.nav_widgets.center_dots ~= nil and #scr.nav_widgets.center_dots == 2
+        and scr.nav_widgets.center_dots[1].text == "·" and scr.nav_widgets.center_dots[2].text == "·",
+        "home center dot separators missing")
+    expect(scr.nav_widgets.center[1][1] ~= nil and scr.nav_widgets.center[1][1].file ~= nil and scr.nav_widgets.center[1][1].file:match("icons/refresh%.svg$"), "home center[1] not sync icon")
+    expect(scr.nav_widgets.center[2].icon == "appbar.search", "home center[2] not search")
+    expect(scr.nav_widgets.center[3].icon == "appbar.settings", "home center[3] not settings")
+    expect(scr.nav_widgets.right[1].icon == "close", "home right[1] not close")
+    expect(scr.nav_widgets.edge_w == 6, "home edge margin not reduced: " .. tostring(scr.nav_widgets.edge_w))
+    expect(scr.close_button == scr.nav_widgets.right[1], "home close widget not captured")
+    expect(scr.title == "", "home title label still present: " .. tostring(scr.title))
+    local center_fired = {}
+    scr.on_sync = function() center_fired.sync = true end
+    scr.on_search = function() center_fired.search = true end
+    scr.on_settings = function() center_fired.settings = true end
+    scr.nav_widgets.center[1].onTap()
+    scr.nav_widgets.center[2].callback()
+    scr.nav_widgets.center[3].callback()
+    expect(center_fired.sync and center_fired.search and center_fired.settings,
+        "home center callbacks did not all fire")
+    expect(scr.footer_widgets ~= nil and scr.footer_widgets.count ~= nil, "home footer count widget missing")
+    expect(scr.footer_widgets.count.text == tostring(#scr.items),
+        "home footer count mismatch: " .. tostring(scr.footer_widgets.count.text))
+    expect(scr.footer_widgets.filter ~= nil and scr.footer_widgets.filter[1] ~= nil
+        and scr.footer_widgets.filter[1].file ~= nil and scr.footer_widgets.filter[1].file:match("icons/funnel%.svg$"),
+        "home footer funnel button missing")
+    local filter_fired = false
+    scr.on_filter = function() filter_fired = true end
+    scr.footer_widgets.filter.onTap()
+    expect(filter_fired, "home footer funnel did not fire on_filter")
+    scr.nav_widgets.right[1].callback()
     UIManager:flush()
     expect(not UIManager.exited, "app exited on home close")
     expect(not contains_widget(scr), "home screen still on stack after close")
+    return true
+end)
+
+check("relocated home footer controls identical in list view", function()
+    UIManager:reset()
+    local inst = new_instance(bfile)
+    inst.path = script_dir .. "/.."
+    inst.view_mode = "list"
+    inst:showSources()
+    local scr = inst.screen_widget
+    expect(scr.title == "", "list view home title label still present: " .. tostring(scr.title))
+    expect(scr.footer_widgets ~= nil and scr.footer_widgets.count ~= nil
+        and scr.footer_widgets.count.text == tostring(#scr.items), "list view footer count missing/mismatch")
+    expect(scr.footer_widgets.filter ~= nil and scr.footer_widgets.filter[1] ~= nil
+        and scr.footer_widgets.filter[1].file ~= nil and scr.footer_widgets.filter[1].file:match("icons/funnel%.svg$"),
+        "list view footer funnel button missing")
+    expect(scr.nav_widgets.center[2].icon == "appbar.search", "list view center[2] not search")
+    expect(scr.nav_widgets.center_dots ~= nil and #scr.nav_widgets.center_dots == 2
+        and scr.nav_widgets.center_dots[1].text == "·", "list view center dot separators missing")
+    expect(scr.nav_widgets.edge_w == 6, "list view edge margin not reduced: " .. tostring(scr.nav_widgets.edge_w))
+    expect(scr.nav_widgets.right[1].icon == "close", "list view navbar right[1] not close")
     return true
 end)
 
@@ -636,6 +681,7 @@ check("nav73 settings navbar is back/title/close and back recreates home list", 
     expect(sw.nav_widgets.left[1].icon == "chevron.left", "settings left[1] not back chevron")
     expect(sw.nav_widgets.right[1].icon == "close", "settings right[1] not close")
     expect(sw.close_button == sw.nav_widgets.right[1], "settings close_button not the navbar close widget")
+    expect(sw.nav_widgets.edge_w == 20, "settings edge margin changed: " .. tostring(sw.nav_widgets.edge_w))
     sw.nav_widgets.left[1].callback()
     UIManager:flush()
     expect(not contains_widget(sw), "settings still on stack after back")
