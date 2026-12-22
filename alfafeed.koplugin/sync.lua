@@ -1023,6 +1023,65 @@ function AlfaFeedSync:_fetch_account_source(source)
     return articles
 end
 
+function AlfaFeedSync:_greader_read_ids(stream_id)
+    local ids = {}
+    local continuation = nil
+    for _ = 1, GREADER_MAX_PAGES do
+        local params = {
+            n = tostring(GREADER_PAGE_SIZE),
+            s = stream_id,
+            it = "user/-/state/com.google/read",
+            output = "json",
+        }
+        if continuation then
+            params.c = continuation
+        end
+        local decoded, err = self:_greader_request("reader/api/0/stream/items/ids", params)
+        if not decoded then
+            return nil, err or "read ids request failed"
+        end
+        for _, ref in ipairs(decoded.itemRefs or {}) do
+            local num = tonumber(ref.id)
+            if num then
+                ids["tag:google.com,2005:reader/item/" .. string.format("%016x", math.floor(num))] = true
+            end
+        end
+        continuation = decoded.continuation
+        if not continuation or continuation == "" then
+            break
+        end
+    end
+    return ids
+end
+
+function AlfaFeedSync:_greader_stream_contents(stream_id)
+    local items = {}
+    local continuation = nil
+    for _ = 1, GREADER_MAX_PAGES do
+        local params = {
+            n = tostring(GREADER_PAGE_SIZE),
+            r = "d",
+            output = "json",
+        }
+        if continuation then
+            params.c = continuation
+        end
+        local decoded, err = self:_greader_request(
+            "reader/api/0/stream/contents/" .. greader_url_encode(stream_id), params)
+        if not decoded then
+            return nil, err or "stream request failed"
+        end
+        for _, it in ipairs(decoded.items or {}) do
+            table.insert(items, it)
+        end
+        continuation = decoded.continuation
+        if not continuation or continuation == "" then
+            break
+        end
+    end
+    return items
+end
+
 function AlfaFeedSync:_fetch_by_transport(source)
     if source.transport == "account" then
         return self:_fetch_account_source(source)
@@ -1087,6 +1146,73 @@ function AlfaFeedSync:_flush_read_marks()
     self.read_marks_pending = {}
     self:save_cache()
     return #ids
+end
+
+function AlfaFeedSync:sync_read_state(export_dir)
+    local marks_sent, marks_err = self:_flush_read_marks()
+    if not marks_sent then marks_sent = 0 end
+    local marks_pending = 0
+    for _ in pairs(self.read_marks_pending or {}) do
+        marks_pending = marks_pending + 1
+    end
+    local read_server_ids = {}
+    local read_ids_error = nil
+    local ids, ids_err = self:_greader_read_ids("user/-/state/com.google/reading-list")
+    if ids then
+        for server_id in pairs(ids) do
+            read_server_ids[server_id] = true
+        end
+    else
+        read_ids_error = ids_err
+    end
+    local needs_heal = false
+    for _, article in ipairs(self.cache or {}) do
+        if not article.server_id and article.url then
+            needs_heal = true
+            break
+        end
+    end
+    if needs_heal then
+        local raw, raw_err = self:_greader_stream_contents("user/-/state/com.google/reading-list")
+        if raw then
+            local by_url = {}
+            for _, parsed in ipairs(self:_greader_parse_stream_items({ items = raw }, "heal")) do
+                if parsed.url and parsed.server_id then
+                    by_url[parsed.url] = parsed.server_id
+                end
+            end
+            for _, article in ipairs(self.cache) do
+                if not article.server_id and article.url and by_url[article.url] then
+                    article.server_id = by_url[article.url]
+                end
+            end
+        elseif not read_ids_error then
+            read_ids_error = raw_err
+        end
+    end
+    local read_paths = {}
+    local read_marked = 0
+    for _, article in ipairs(self.cache or {}) do
+        if article.server_id and read_server_ids[article.server_id] then
+            if not article.is_read then
+                article.is_read = true
+                read_marked = read_marked + 1
+            end
+            local path = self:epub_path(article, export_dir)
+            if path then
+                table.insert(read_paths, path)
+            end
+        end
+    end
+    self:save_cache()
+    return {
+        read_marks_sent = marks_sent,
+        read_marks_error = marks_err,
+        read_marks_pending = marks_pending,
+        read_ids_error = read_ids_error,
+        read_paths = read_paths,
+        read_marked = read_marked,
+    }
 end
 
 function AlfaFeedSync:parse_probe(xml, url)
@@ -1399,7 +1525,6 @@ function AlfaFeedSync:sync(export_dir, progress_cb)
             table.insert(added_articles, article)
         end
     end
-    local marks_sent = self:_flush_read_marks() or 0
     for source_i, source in ipairs(self.sources) do
         if source.enabled ~= false and source.fetch then
             self:_report(progress_cb, "Fetching", source.name or source.url or "?",
@@ -1445,7 +1570,6 @@ function AlfaFeedSync:sync(export_dir, progress_cb)
         exported = exported,
         failed = failed,
         failures = failures,
-        read_marks_sent = marks_sent,
         images_fetched = images_fetched,
         images_failed = images_failed,
         images_skipped = images_skipped,

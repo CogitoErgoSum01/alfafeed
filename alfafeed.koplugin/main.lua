@@ -826,6 +826,12 @@ function AlfaFeed:_markArticleOpened(path)
     end
 end
 
+function AlfaFeed:_applyReadPaths(paths)
+    for _, path in ipairs(paths or {}) do
+        self:_markArticleOpened(path)
+    end
+end
+
 function AlfaFeed:categoryForSource(source_name)
     local m = self.category_map and self.category_map.by_source or {}
     local n = tostring(source_name or "")
@@ -886,6 +892,7 @@ end
 function AlfaFeed:open()
     self.nav_stack = {}
     self:showSources()
+    self:_scheduleReadStateSync()
 end
 
 function AlfaFeed:closeScreen()
@@ -1138,6 +1145,39 @@ function AlfaFeed:loadSyncPlugin()
     local plugin = AlfaFeedSync:new({})
     plugin.server_account = self:_serverAccount()
     return plugin
+end
+
+function AlfaFeed:_networkOnline()
+    local ok, NetworkMgr = pcall(require, "ui/network/manager")
+    if ok and NetworkMgr and NetworkMgr.isOnline then
+        return NetworkMgr:isOnline()
+    end
+    return false
+end
+
+function AlfaFeed:_runReadStateSync()
+    local plugin = self:loadSyncPlugin()
+    if not plugin then return end
+    local result = plugin:sync_read_state(self.news_dir)
+    self:_applyReadPaths(result and result.read_paths)
+    if self.screen_widget then
+        self:refresh()
+    end
+end
+
+function AlfaFeed:_scheduleReadStateSync()
+    if self._read_state_sync_scheduled then return end
+    self._read_state_sync_scheduled = true
+    UIManager:scheduleIn(0.5, function()
+        self._read_state_sync_scheduled = false
+        if self.screen_widget and self:_networkOnline() then
+            self:_runReadStateSync()
+        end
+    end)
+end
+
+function AlfaFeed:onNetworkConnected()
+    self:_scheduleReadStateSync()
 end
 
 function AlfaFeed:syncNow()
