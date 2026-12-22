@@ -32,6 +32,14 @@ written by older builds load with these defaults:
 | Keyword blacklist / whitelist | None (substring match on title, summary and content) |
 | Tags | None (stored, shown in the editor) |
 
+## Server account transport
+
+A source fetches either directly (`transport = "direct"`, the default) or via the configured self-hosted server account (`transport = "account"`, Google Reader-compatible API). Account sources carry `server_id` (the server stream id, e.g. `feed/<feed-url>`) in the overrides record; exactly one transport per source, and records without these fields load as direct.
+
+Account credentials (server URL, username, password) live in the plugin settings on device only. Account sync downloads unread-only items (read items excluded server-side) through the same store/image/export path as direct sources. Opening an account article queues its server id in `read_marks_pending` (persisted in the cache file, deduped) and flushes the queue immediately on the next tick; sync retries any marks still queued, and failure keeps them queued, so marks made offline still reach the server. Every article row shows an envelope icon badge in the list and blog views: an open envelope on gray when opened, a closed envelope on white while unopened. Opening an article through AlfaFeed records its path as opened in the plugin settings (`opened_articles`) and the badge flips to the open state on return to the list; the local opened record is set at open time, while the server read mark flushes as described above (immediately when online, otherwise at the next sync). Sources also carry an `origin` field (`url` by default, `opml` when imported from a file, `account` when fetched via server) shown as a badge in the Feeds list.
+
+Feeds can also be imported from an OPML file (Feeds screen, + button, OPML file): the picked file is parsed and validated before anything is wired, and duplicate or invalid entries are skipped and counted.
+
 Planned, not yet implemented (no dead toggles shipped): per-feed
 refresh interval (#105), fetch full articles (#106), fetch comments
 (#107), HTTP auth/custom headers/proxy (#108), post-processing

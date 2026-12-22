@@ -151,6 +151,7 @@ UIManager.scheduleIn = function(a, b, c)
     table.insert(UIManager._queue, fn)
 end
 function UIManager:setDirty() end
+function UIManager:forceRePaint() end
 function UIManager:step()
     local fn = table.remove(self._queue, 1)
     if fn then fn() end
@@ -350,6 +351,44 @@ local function find_button(dialog, text)
         end
     end
     return nil
+end
+
+local function find_row(root, label)
+    local seen = {}
+    local function subtree_has_text(node, seen2)
+        if type(node) ~= "table" or seen2[node] then
+            return false
+        end
+        seen2[node] = true
+        if node.text == label then
+            return true
+        end
+        for _, child in pairs(node) do
+            if type(child) == "table" and subtree_has_text(child, seen2) then
+                return true
+            end
+        end
+        return false
+    end
+    local function walk(node)
+        if type(node) ~= "table" or seen[node] then
+            return nil
+        end
+        seen[node] = true
+        if type(node.onTap) == "function" and subtree_has_text(node, {}) then
+            return node
+        end
+        for _, child in pairs(node) do
+            if type(child) == "table" then
+                local found = walk(child)
+                if found then
+                    return found
+                end
+            end
+        end
+        return nil
+    end
+    return walk(root)
 end
 
 local function setup_dialog(file)
@@ -605,7 +644,7 @@ check("nav73 settings navbar is back/title/close and back recreates home list", 
     return true
 end)
 
-check("nav73 feeds navbar is back/title/Add/close and Add opens the editor", function()
+check("nav73 feeds navbar is back/title/Add/close and Add opens the chooser", function()
     UIManager:reset()
     write_test_opml()
     local inst = new_instance(bfile)
@@ -614,7 +653,7 @@ check("nav73 feeds navbar is back/title/Add/close and Add opens the editor", fun
     inst.screen_widget.on_settings()
     local entry
     for _, item in ipairs(inst.settings_widget.items) do
-        if item.title == "View & manage feeds" then entry = item end
+        if item.title == "Feeds" then entry = item end
     end
     expect(entry ~= nil, "manage feeds settings entry missing")
     entry.callback()
@@ -625,8 +664,14 @@ check("nav73 feeds navbar is back/title/Add/close and Add opens the editor", fun
     expect(scr.nav_widgets.right[2].icon == "close", "feeds right[2] not close")
     scr.nav_widgets.right[1].callback()
     UIManager:flush()
+    local chooser = UIManager:getTopmostVisibleWidget()
+    expect(chooser ~= nil and chooser._alfafeed_chooser_dialog == true, "add chooser not on top after Add tap")
+    local url_row = chooser and find_row(chooser, "Feed URL")
+    expect(url_row ~= nil, "chooser Feed URL option missing")
+    url_row.onTap()
+    UIManager:flush()
     local top = UIManager:getTopmostVisibleWidget()
-    expect(top ~= nil and top.title == "Add feed", "add source form not on top after Add tap")
+    expect(top ~= nil and top.title == "Add feed", "add source form not on top after Feed URL tap")
     return true
 end)
 
@@ -639,7 +684,7 @@ check("nav73 feeds back returns to settings screen", function()
     inst.screen_widget.on_settings()
     local entry
     for _, item in ipairs(inst.settings_widget.items) do
-        if item.title == "View & manage feeds" then entry = item end
+        if item.title == "Feeds" then entry = item end
     end
     expect(entry ~= nil, "manage feeds settings entry missing")
     entry.callback()
@@ -1045,7 +1090,7 @@ check("back chevron wiring removed", function()
     return true
 end)
 
-check("gear opens dedicated settings widget listing seven entries", function()
+check("gear opens dedicated settings widget listing six entries", function()
     UIManager:reset()
     local inst = new_instance(bfile)
     inst:showSources()
@@ -1058,7 +1103,10 @@ check("gear opens dedicated settings widget listing seven entries", function()
     expect(#inst.nav_stack == 1, "nav depth changed, depth=" .. #inst.nav_stack)
     local items = inst.settings_widget.items
     expect(items ~= nil and #items == 6, "entries=" .. tostring(items and #items))
-    expect(items[1].title == "Import/export OPML", "first entry " .. tostring(items[1].title))
+    expect(items[1].title == "Article expiration", "first entry " .. tostring(items[1].title))
+    expect(items[2].title == "Feeds", "feeds entry " .. tostring(items[2].title))
+    expect(items[3].title == "Servers", "servers entry " .. tostring(items[3].title))
+    expect(items[4].title == "Fetch-time tag/category filtering", "fetch-time entry " .. tostring(items[4].title))
     expect(items[5].title == "Storage", "storage entry " .. tostring(items[5].title))
     expect(items[6].title == "Credits & sponsorship", "last entry " .. tostring(items[6].title))
     return true
@@ -1068,7 +1116,7 @@ check("settings entry tap shows placeholder message", function()
     UIManager:reset()
     local inst = new_instance(bfile)
     inst:showSettings()
-    inst.settings_widget.items[2].callback()
+    inst.settings_widget.items[1].callback()
     UIManager:flush()
     local found = false
     for _, e in ipairs(UIManager._window_stack) do
@@ -1277,7 +1325,7 @@ check("manage feeds entry opens feeds list with settings closed", function()
     inst.screen_widget.on_settings()
     local entry
     for _, item in ipairs(inst.settings_widget.items) do
-        if item.title == "View & manage feeds" then entry = item end
+        if item.title == "Feeds" then entry = item end
     end
     expect(entry ~= nil, "manage feeds settings entry missing")
     entry.callback()
@@ -1288,6 +1336,7 @@ check("manage feeds entry opens feeds list with settings closed", function()
         if item.title == "HN" then hn_item = item end
     end
     expect(hn_item ~= nil, "feeds list does not show HN source")
+    expect(hn_item.badge_icon == "appbar.filebrowser", "opml badge missing on HN source")
     return true
 end)
 
@@ -1300,7 +1349,7 @@ check("feed editor flow persists Fetch Images off", function()
     inst.screen_widget.on_settings()
     local entry
     for _, item in ipairs(inst.settings_widget.items) do
-        if item.title == "View & manage feeds" then entry = item end
+        if item.title == "Feeds" then entry = item end
     end
     expect(entry ~= nil, "manage feeds settings entry missing")
     entry.callback()
@@ -1342,12 +1391,17 @@ check("add source action in feeds list creates a persisted source", function()
     end
     local entry
     for _, item in ipairs(inst.settings_widget.items) do
-        if item.title == "View & manage feeds" then entry = item end
+        if item.title == "Feeds" then entry = item end
     end
     expect(entry ~= nil, "manage feeds settings entry missing")
     entry.callback()
     expect(inst.screen_widget.items[1].title == "HN", "first feeds list item is not the first source")
     inst.screen_widget.nav_widgets.right[1].callback()
+    UIManager:flush()
+    local chooser = UIManager:getTopmostVisibleWidget()
+    local url_row = chooser and find_row(chooser, "Feed URL")
+    expect(url_row ~= nil, "chooser Feed URL option missing")
+    url_row.onTap()
     UIManager:flush()
     local form = inst.screen_widget
     expect(form ~= nil and form.title == "Add feed", "add form not on top after Add source tap")
@@ -1575,6 +1629,303 @@ check("sync cancel during images leaves disk cache unchanged and records partial
     sync_plugin:fetch_kept_images(sync_plugin._sync_partial.added)
     expect(sync_plugin._pending_images["https://cancel.example/1"] ~= nil, "kept images not fetched for partial articles")
     sync_plugin:_cleanup_pending_images()
+    return true
+end)
+
+check("validate_source_edit accepts account urls and rejects malformed ones", function()
+    UIManager:reset()
+    write_test_opml()
+    local inst = new_instance(bfile)
+    inst.path = script_dir .. "/.."
+    local sync_plugin = inst:loadSyncPlugin()
+    expect(sync_plugin ~= nil, "sync plugin unavailable")
+    local name, url = sync_plugin:validate_source_edit("Acct", "account://feed/123")
+    expect(name == "Acct" and url == "account://feed/123", "account url rejected: " .. tostring(name) .. "/" .. tostring(url))
+    local bad_name = sync_plugin:validate_source_edit("X", "example.com/feed")
+    expect(bad_name == nil, "schemeless url accepted")
+    local empty_host = sync_plugin:validate_source_edit("X", "http://")
+    expect(empty_host == nil, "empty host url accepted")
+    local ftp_url = sync_plugin:validate_source_edit("X", "ftp://x/feed")
+    expect(ftp_url == nil, "ftp url accepted")
+    return true
+end)
+
+check("sync collects per-source failure names and errors", function()
+    UIManager:reset()
+    write_test_opml()
+    local inst = new_instance(bfile)
+    inst.path = script_dir .. "/.."
+    inst.export_dir = tmpbase .. "/src"
+    local sync_plugin = inst:loadSyncPlugin()
+    expect(sync_plugin ~= nil, "sync plugin unavailable")
+    sync_plugin.sources = {}
+    sync_plugin:addSource({
+        name = "authfeed", url = "account://feed/9", enabled = true, fetch_images = false,
+        transport = "account", server_id = "feed/9",
+        fetch = function() return nil, "authentication failed" end,
+    })
+    sync_plugin:addSource({
+        name = "okfeed", url = "https://fetched.example/feed", enabled = true, fetch_images = false,
+        fetch = function()
+            return {{ title = "Fetched One", url = "https://fetched.example/unique-1", content_html = "<p>x</p>" }}
+        end,
+    })
+    local result = sync_plugin:sync(tmpbase .. "/src", function() return true end)
+    expect(result.fetched == 1, "fetched count=" .. tostring(result.fetched))
+    expect(result.failed == 1, "failed count=" .. tostring(result.failed))
+    expect(result.failures ~= nil and #result.failures == 1, "failures list missing")
+    expect(result.failures[1].name == "authfeed", "failure name=" .. tostring(result.failures[1].name))
+    expect(tostring(result.failures[1].err):find("authentication failed", 1, true) ~= nil,
+        "failure err=" .. tostring(result.failures[1].err))
+    return true
+end)
+
+check("editor persist with empty url shows feedback modal instead of silent return", function()
+    UIManager:reset()
+    write_test_opml()
+    local inst = new_instance(bfile)
+    inst.path = script_dir .. "/.."
+    local sync_plugin = inst:loadSyncPlugin()
+    expect(sync_plugin ~= nil, "sync plugin unavailable")
+    inst:openSourceEditor(sync_plugin, nil)
+    local form = inst.screen_widget
+    expect(form ~= nil, "add form missing")
+    local stored_before = 0
+    for _ in pairs(sync_plugin.source_overrides) do stored_before = stored_before + 1 end
+    form.on_toggle_enabled()
+    UIManager:flush()
+    local found = false
+    for _, e in ipairs(UIManager._window_stack) do
+        local w = e.widget
+        if w._added_widgets and w._added_widgets[1] and w._added_widgets[1].text
+            and w._added_widgets[1].text:find("Feed URL is required", 1, true) then
+            found = true
+        end
+    end
+    expect(found, "empty-url feedback modal not shown")
+    local stored_after = 0
+    for _ in pairs(sync_plugin.source_overrides) do stored_after = stored_after + 1 end
+    expect(stored_after == stored_before, "empty source was stored: " .. stored_before .. "->" .. stored_after)
+    return true
+end)
+
+check("password field dialog censors input via text_type password", function()
+    UIManager:reset()
+    local inst = new_instance(bfile)
+    inst.path = script_dir .. "/.."
+    inst:showServerAccount()
+    expect(inst.settings_widget ~= nil and inst.settings_widget.items ~= nil, "server account screen missing")
+    expect(inst.settings_widget.items[4].title == "Test connection",
+        "test connection row missing at [4]: " .. tostring(inst.settings_widget.items[4].title))
+    inst.settings_widget.items[3].callback()
+    UIManager:flush()
+    local dialog = UIManager:getTopmostVisibleWidget()
+    expect(dialog ~= nil and dialog.title == "Password", "password dialog not shown: " .. tostring(dialog and dialog.title))
+    expect(dialog.text_type == "password", "password dialog text_type=" .. tostring(dialog.text_type))
+    return true
+end)
+
+check("editor invalid url save leaves feedback modal on top", function()
+    UIManager:reset()
+    write_test_opml()
+    local inst = new_instance(bfile)
+    inst.path = script_dir .. "/.."
+    local sync_plugin = inst:loadSyncPlugin()
+    expect(sync_plugin ~= nil, "sync plugin unavailable")
+    inst:openSourceEditor(sync_plugin, nil)
+    local form = inst.screen_widget
+    expect(form ~= nil, "add form missing")
+    form.on_edit_url()
+    UIManager:flush()
+    local url_dialog = UIManager:getTopmostVisibleWidget()
+    expect(url_dialog ~= nil and url_dialog.title == "Feed URL", "url edit dialog not shown")
+    url_dialog.input = "notaurl"
+    find_button(url_dialog, "Save").callback()
+    UIManager:flush()
+    local top = UIManager:getTopmostVisibleWidget()
+    expect(top ~= nil and top.title == "Could not save source",
+        "feedback modal not on top after invalid save, top=" .. tostring(top and top.title))
+    return true
+end)
+
+check("server url save rejects bare garbage host and accepts lan ip", function()
+    UIManager:reset()
+    local inst = new_instance(bfile)
+    inst.path = script_dir .. "/.."
+    inst.settings = {
+        _data = {},
+        readSetting = function(self, key) return self._data[key] end,
+        saveSetting = function(self, key, value) self._data[key] = value end,
+        flush = function() end,
+    }
+    inst.server_account = { url = "", username = "", password = "" }
+    inst:showServerAccount()
+    inst.settings_widget.items[1].callback()
+    UIManager:flush()
+    local dialog = UIManager:getTopmostVisibleWidget()
+    expect(dialog ~= nil and dialog.title == "Server URL", "server url dialog not shown: " .. tostring(dialog and dialog.title))
+    dialog.input = "fdfdf"
+    find_button(dialog, "Save").callback()
+    UIManager:flush()
+    local top = UIManager:getTopmostVisibleWidget()
+    expect(top ~= nil and top.title == "Invalid server URL",
+        "garbage host accepted without modal, top=" .. tostring(top and top.title)
+        .. " url=" .. tostring(inst.server_account.url))
+    expect(inst.server_account.url == "", "garbage host stored: " .. tostring(inst.server_account.url))
+    inst._tcp_connect = function() return false, "connection refused" end
+    dialog.input = "192.168.1.94:8023"
+    find_button(dialog, "Save").callback()
+    UIManager:flush()
+    local unreachable_top = UIManager:getTopmostVisibleWidget()
+    expect(unreachable_top ~= nil and unreachable_top.title == "Server unreachable",
+        "unreachable host saved without modal, top=" .. tostring(unreachable_top and unreachable_top.title)
+        .. " url=" .. tostring(inst.server_account.url))
+    expect(inst.server_account.url == "", "unreachable host stored: " .. tostring(inst.server_account.url))
+    inst._tcp_connect = function() return true end
+    dialog.input = "192.168.1.94:8023"
+    find_button(dialog, "Save").callback()
+    UIManager:flush()
+    expect(inst.server_account.url == "http://192.168.1.94:8023",
+        "lan ip url not stored normalized: " .. tostring(inst.server_account.url))
+    expect(inst.settings._data.server_url == "http://192.168.1.94:8023",
+        "valid save did not persist server_url: " .. tostring(inst.settings._data.server_url))
+    expect(inst.settings_widget ~= nil and inst.settings_widget.items ~= nil
+        and inst.settings_widget.items[1].title == "Server: http://192.168.1.94:8023",
+        "account screen not refreshed after valid save")
+    return true
+end)
+
+check("add server tap opens blank account form without warning modal", function()
+    UIManager:reset()
+    local inst = new_instance(bfile)
+    inst.path = script_dir .. "/.."
+    inst.settings = {
+        _data = {},
+        readSetting = function(self, key) return self._data[key] end,
+        saveSetting = function(self, key, value) self._data[key] = value end,
+        flush = function() end,
+    }
+    inst.server_account = { url = "http://old.example:8023", username = "joe", password = "oldpass" }
+    local sync_plugin = inst:loadSyncPlugin()
+    expect(sync_plugin ~= nil, "sync plugin unavailable")
+    inst:_pickServerFeedForAdd(sync_plugin)
+    UIManager:flush()
+    expect(inst.settings_widget ~= nil and UIManager:getTopmostVisibleWidget() == inst.settings_widget,
+        "account form not on top after add server tap, top="
+        .. tostring(UIManager:getTopmostVisibleWidget() and UIManager:getTopmostVisibleWidget().title))
+    local items = inst.settings_widget.items
+    expect(items[1].title == "Server: Not set", "server prefilled: " .. tostring(items[1].title))
+    expect(items[2].title == "Username: Not set", "username prefilled: " .. tostring(items[2].title))
+    expect(items[3].title == "Password: Not set", "password prefilled: " .. tostring(items[3].title))
+    return true
+end)
+
+check("saveSettings does not resurrect deleted server credentials", function()
+    UIManager:reset()
+    local inst = new_instance(bfile)
+    inst.path = script_dir .. "/.."
+    inst.settings = {
+        _data = {},
+        readSetting = function(self, key) return self._data[key] end,
+        saveSetting = function(self, key, value) self._data[key] = value end,
+        flush = function() end,
+    }
+    inst.server_account = { url = "http://stale.example:8023", username = "joe", password = "stale" }
+    inst:saveSettings()
+    expect(inst.settings._data.server_url == nil, "server_url resurrected: " .. tostring(inst.settings._data.server_url))
+    expect(inst.settings._data.server_username == nil, "server_username resurrected")
+    expect(inst.settings._data.server_password == nil, "server_password resurrected")
+    return true
+end)
+
+check("servers list shows configured server plus add server action", function()
+    UIManager:reset()
+    local inst = new_instance(bfile)
+    inst.path = script_dir .. "/.."
+    inst.server_account = { url = "http://192.168.1.94:8023", username = "joe", password = "secret" }
+    inst:showServersList()
+    UIManager:flush()
+    expect(inst.settings_widget ~= nil and inst.settings_widget.items ~= nil, "servers list screen missing")
+    expect(inst.settings_widget.items[1].title == "http://192.168.1.94:8023",
+        "configured server row=" .. tostring(inst.settings_widget.items[1].title))
+    expect(inst.settings_widget.items[2].title == "Add server",
+        "add server row=" .. tostring(inst.settings_widget.items[2].title))
+    inst.settings_widget.items[2].callback()
+    UIManager:flush()
+    expect(inst.settings_widget.items[1].title == "Server: Not set",
+        "add server did not open blank form: " .. tostring(inst.settings_widget.items[1].title))
+    return true
+end)
+
+check("servers list empty state offers add server", function()
+    UIManager:reset()
+    local inst = new_instance(bfile)
+    inst.path = script_dir .. "/.."
+    inst.server_account = { url = "", username = "", password = "" }
+    inst:showServersList()
+    UIManager:flush()
+    expect(inst.settings_widget ~= nil and inst.settings_widget.items ~= nil, "servers list screen missing")
+    expect(inst.settings_widget.items[1].title == "No servers configured",
+        "empty state row=" .. tostring(inst.settings_widget.items[1].title))
+    expect(inst.settings_widget.items[2].title == "Add server",
+        "add server row=" .. tostring(inst.settings_widget.items[2].title))
+    return true
+end)
+
+check("article rows badge OPEN after open and UNOPENED otherwise in every view mode", function()
+    UIManager:reset()
+    ReaderUIStub.opened = nil
+    local inst = new_instance(bfile)
+    inst.path = script_dir .. "/.."
+    inst.settings = {
+        _data = {},
+        readSetting = function(self, key) return self._data[key] end,
+        saveSetting = function(self, key, value) self._data[key] = value end,
+        flush = function() end,
+    }
+    local function badge_counts(mode)
+        inst.view_mode = mode
+        local items = inst:collectArticles(tmpbase .. "/src/", "src")
+        inst:makeScreen("T", items)
+        local counts = { OPEN = 0, UNOPENED = 0 }
+        local seen = {}
+        local function walk(w)
+            if type(w) ~= "table" or seen[w] then return end
+            seen[w] = true
+            if type(w.file) == "string" and w.file:match("mail%-open%.svg$") then counts.OPEN = counts.OPEN + 1 end
+            if type(w.file) == "string" and w.file:match("mail%-closed%.svg$") then counts.UNOPENED = counts.UNOPENED + 1 end
+            for _, child in pairs(w) do
+                if type(child) == "table" then walk(child) end
+            end
+        end
+        walk(inst.screen_widget)
+        return items, counts
+    end
+    local items, counts = badge_counts("list")
+    expect(counts.OPEN == 0 and counts.UNOPENED == 3,
+        "initial badges wrong open=" .. counts.OPEN .. " unopened=" .. counts.UNOPENED)
+    for _, it in ipairs(items) do
+        expect(it.opened == false, "article initially marked opened: " .. tostring(it.path))
+    end
+    inst:openArticle(afile)
+    UIManager:flush()
+    expect(ReaderUIStub.opened == afile, "openArticle did not open a.epub")
+    expect(inst.settings._data.opened_articles ~= nil and inst.settings._data.opened_articles[afile] == true,
+        "opened path not persisted")
+    for _, mode in ipairs({ "list", "blog" }) do
+        local mode_items, mode_counts = badge_counts(mode)
+        expect(mode_counts.OPEN == 1 and mode_counts.UNOPENED == 2,
+            mode .. " badges wrong open=" .. mode_counts.OPEN .. " unopened=" .. mode_counts.UNOPENED)
+        local opened_seen = 0
+        for _, it in ipairs(mode_items) do
+            if it.opened then
+                opened_seen = opened_seen + 1
+                expect(it.path == afile, mode .. " wrong article marked opened: " .. tostring(it.path))
+            end
+        end
+        expect(opened_seen == 1, mode .. " opened item count=" .. opened_seen)
+    end
+    inst:closeScreen()
     return true
 end)
 

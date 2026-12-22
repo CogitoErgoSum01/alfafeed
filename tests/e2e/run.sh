@@ -11,7 +11,7 @@ fi
 PORT="${ALFAFEED_E2E_PORT:-18765}"
 SB="$(mktemp -d "${TMPDIR:-/tmp}/alfafeed-e2e.XXXXXX")"
 
-python3 "$ROOT/tests/e2e/server.py" "$PORT" >"$SB/server.log" 2>&1 &
+python3 "$ROOT/tests/e2e/server.py" "$PORT" "$SB/greader_state.json" >"$SB/server.log" 2>&1 &
 SRV=$!
 cleanup() {
     kill "$SRV" 2>/dev/null
@@ -45,6 +45,10 @@ return {
     news_dir = "$mode_dir/news",
     feed1_url = "http://127.0.0.1:$PORT/feed1.xml",
     feed2_url = "http://127.0.0.1:$PORT/feed2.xml",
+    greader_server_url = "http://127.0.0.1:$PORT",
+    greader_username = "fixture@example.com",
+    greader_password = "fixture-pass",
+    greader_state_path = "$SB/greader_state.json",
     result_path = "$home_dir/result.txt",
 }
 EOF
@@ -70,6 +74,66 @@ EOF
             echo "FAIL [pagination_footer] result assertions"
             return 1
         fi
+    elif [ "$scenario" = "sync_failures" ]; then
+        if ! grep -qx "driver_ok=true" "$home_dir/result.txt" || ! grep -qx "failure_line_found=true" "$home_dir/result.txt"; then
+            echo "FAIL [sync_failures] result assertions"
+            return 1
+        fi
+    elif [ "$scenario" = "picker_multi" ]; then
+        if ! grep -qx "driver_ok=true" "$home_dir/result.txt" || ! grep -qx "add_all_label=true" "$home_dir/result.txt" || ! grep -qx "action_label_found=true" "$home_dir/result.txt" || ! grep -qx "added_modal=true" "$home_dir/result.txt" || ! grep -qx "account_sources=1" "$home_dir/result.txt"; then
+            echo "FAIL [picker_multi] result assertions"
+            return 1
+        fi
+    elif [ "$scenario" = "picker_pages" ]; then
+        if ! grep -qx "driver_ok=true" "$home_dir/result.txt" || ! grep -qx "has_feed11=true" "$home_dir/result.txt" || ! grep -qx "has_page33=true" "$home_dir/result.txt"; then
+            echo "FAIL [picker_pages] result assertions"
+            return 1
+        fi
+    elif [ "$scenario" = "auth_fallback" ]; then
+        if ! grep -qx "driver_ok=true" "$home_dir/result.txt" || ! grep -qx "modal_title=Connected" "$home_dir/result.txt" || ! grep -qx "modal_gone_after_ok=true" "$home_dir/result.txt"; then
+            echo "FAIL [auth_fallback] result assertions"
+            return 1
+        fi
+    elif [ "$scenario" = "test_conn" ]; then
+        if ! grep -qx "driver_ok=true" "$home_dir/result.txt" || ! grep -qE "modal_title=(Connected|Connection failed)" "$home_dir/result.txt" || ! grep -qx "modal_gone_after_ok=true" "$home_dir/result.txt" || ! grep -qx "top_title_after_ok=Server account" "$home_dir/result.txt"; then
+            echo "FAIL [test_conn] result assertions"
+            return 1
+        fi
+    elif [ "$scenario" = "server_reach" ]; then
+        if ! grep -qx "driver_ok=true" "$home_dir/result.txt" || ! grep -qx "unreachable_modal=true" "$home_dir/result.txt" || ! grep -qx "unreachable_not_stored=true" "$home_dir/result.txt" || ! grep -qx "reachable_stored=true" "$home_dir/result.txt"; then
+            echo "FAIL [server_reach] result assertions"
+            return 1
+        fi
+    elif [ "$scenario" = "password_dialog" ]; then
+        if ! grep -qx "driver_ok=true" "$home_dir/result.txt" || ! grep -qx "dialog_found=true" "$home_dir/result.txt" || ! grep -qx "text_type=password" "$home_dir/result.txt" || ! grep -qx "toggle_found=true" "$home_dir/result.txt"; then
+            echo "FAIL [password_dialog] result assertions"
+            return 1
+        fi
+    elif [ "$scenario" = "invalid_url" ]; then
+        if ! grep -qx "driver_ok=true" "$home_dir/result.txt" || ! grep -qx "modal_shown=true" "$home_dir/result.txt" || ! grep -qx "modal_on_top=true" "$home_dir/result.txt"; then
+            echo "FAIL [invalid_url] result assertions"
+            return 1
+        fi
+    elif [ "$scenario" = "picker_add" ]; then
+        if ! grep -qx "driver_ok=true" "$home_dir/result.txt" || ! grep -qx "picker_found=true" "$home_dir/result.txt" || ! grep -qx "feed_found=true" "$home_dir/result.txt" || ! grep -qx "editor_opened=true" "$home_dir/result.txt" || ! grep -qx "source_persisted=true" "$home_dir/result.txt"; then
+            echo "FAIL [picker_add] result assertions"
+            return 1
+        fi
+    elif [ "$scenario" = "chooser_server" ]; then
+        if ! grep -qx "driver_ok=true" "$home_dir/result.txt" || ! grep -qx "chooser_found=true" "$home_dir/result.txt" || ! grep -qx "server_btn_found=true" "$home_dir/result.txt" || ! grep -qx "settings_shown=true" "$home_dir/result.txt"; then
+            echo "FAIL [chooser_server] result assertions"
+            return 1
+        fi
+    elif [ "$scenario" = "opml_import" ]; then
+        if ! grep -qx "driver_ok=true" "$home_dir/result.txt" || ! grep -qx "opml_parsed=3" "$home_dir/result.txt" || ! grep -qx "import_added=2" "$home_dir/result.txt" || ! grep -qx "import_skipped=1" "$home_dir/result.txt" || ! grep -qx "reimport_added=0" "$home_dir/result.txt" || ! grep -qx "import_origin=true" "$home_dir/result.txt"; then
+            echo "FAIL [opml_import] result assertions"
+            return 1
+        fi
+    elif [ "$scenario" = "account_sync" ]; then
+        if ! grep -qx "driver_ok=true" "$home_dir/result.txt" || ! grep -qx "account_stored=true" "$home_dir/result.txt" || ! grep -qx "unread_only=true" "$home_dir/result.txt" || ! grep -qx "immediate_flush=true" "$home_dir/result.txt" || ! grep -qx "marks_flushed=true" "$home_dir/result.txt"; then
+            echo "FAIL [account_sync] result assertions"
+            return 1
+        fi
     elif [ "$scenario" = "summary_ok" ]; then
         if ! grep -qx "driver_ok=true" "$home_dir/result.txt" || ! grep -qx "summary_found=true" "$home_dir/result.txt" || ! grep -qx "ok_found=true" "$home_dir/result.txt" || ! grep -qx "summary_closed=true" "$home_dir/result.txt" || ! grep -qx "backdrops_left=0" "$home_dir/result.txt"; then
             echo "FAIL [summary_ok] result assertions"
@@ -86,7 +150,7 @@ EOF
 }
 
 OVERALL=0
-for scenario in ${ALFAFEED_E2E_SCENARIOS:-kept complete form_keyboard pagination_footer filter_scroll summary_ok}; do
+for scenario in ${ALFAFEED_E2E_SCENARIOS:-kept complete form_keyboard pagination_footer filter_scroll summary_ok account_sync opml_import chooser_server picker_add invalid_url picker_pages}; do
     run_mode "$scenario" || OVERALL=1
 done
 exit $OVERALL
