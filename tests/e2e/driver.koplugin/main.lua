@@ -61,7 +61,7 @@ function E2EDriver:runScenario()
     end
     local ok, err = pcall(function()
         local config = dofile(self.path .. "/e2e_config.lua")
-        if config.scenario == "picker_add" or config.scenario == "chooser_server" or config.scenario == "form_keyboard" or config.scenario == "pagination_footer" or config.scenario == "filter_scroll" or config.scenario == "picker_wait" or config.scenario == "summary_ok" or config.scenario == "account_sync" or config.scenario == "opml_import" or config.scenario == "invalid_url" or config.scenario == "password_dialog" or config.scenario == "server_reach" or config.scenario == "test_conn" or config.scenario == "auth_fallback" or config.scenario == "picker_pages" or config.scenario == "picker_multi" or config.scenario == "sync_failures" then
+        if config.scenario == "picker_add" or config.scenario == "chooser_server" or config.scenario == "form_keyboard" or config.scenario == "pagination_footer" or config.scenario == "filter_scroll" or config.scenario == "picker_wait" or config.scenario == "summary_ok" or config.scenario == "account_sync" or config.scenario == "opml_import" or config.scenario == "invalid_url" or config.scenario == "password_dialog" or config.scenario == "server_reach" or config.scenario == "test_conn" or config.scenario == "auth_fallback" or config.scenario == "picker_pages" or config.scenario == "picker_multi" or config.scenario == "sync_failures" or config.scenario == "home_relocate1" then
             local okf, errf = pcall(function()
                 if config.scenario == "picker_add" then
                     self:runPickerAddScenario(config, lines, finish)
@@ -71,6 +71,8 @@ function E2EDriver:runScenario()
                     self:runFormKeyboardScenario(config, lines, finish)
                 elseif config.scenario == "pagination_footer" then
                     self:runPaginationFooterScenario(config, lines, finish)
+                elseif config.scenario == "home_relocate1" then
+                    self:runHomeRelocate1Scenario(config, lines, finish)
                 elseif config.scenario == "picker_wait" then
                     self:runPickerWaitScenario(config, lines)
                 elseif config.scenario == "summary_ok" then
@@ -458,6 +460,130 @@ function E2EDriver:runPaginationFooterScenario(config, lines, finish)
             table.insert(lines, "footer_at_bottom=" .. tostring(chevron_bottom > 0 and chevron_bottom >= screen_h - Screen:scaleBySize(90)))
         end)
         finish(ok, err)
+    end)
+end
+
+function E2EDriver:runHomeRelocate1Scenario(config, lines, finish)
+    local UIManager = require("ui/uimanager")
+    local Screen = require("device").screen
+    local main_chunk = assert(loadfile(self.path .. "/../alfafeed.koplugin/main.lua"))
+    local AlfaFeed = main_chunk()
+    local inst = setmetatable({}, { __index = AlfaFeed })
+    inst.path = self.path .. "/../alfafeed.koplugin"
+    inst.ui = self.ui
+    inst.news_dir = config.news_dir
+    inst.view_mode = "blog"
+    inst.active_filter = nil
+    inst.category_map = { by_source = {}, categories = {} }
+    inst.nav_stack = {}
+    inst.screen_widget = nil
+    inst.eoa_dialog = nil
+    inst:showAllArticles()
+    local screen = inst.screen_widget
+    table.insert(lines, "screen_shown=" .. tostring(screen ~= nil))
+    UIManager:scheduleIn(1, function()
+        local ok, err
+        ok, err = pcall(function()
+            local screenshot_path = os.getenv("ALFAFEED_SCREENSHOT")
+            if screenshot_path then
+                require("device").screen:shot(screenshot_path)
+            end
+            local screen_h = Screen:getHeight()
+            local bottom_y = screen_h - Screen:scaleBySize(90)
+            local top_y = Screen:scaleBySize(90)
+            local title_absent = true
+            local count_bottom = false
+            local sync_top, search_top, settings_top = false, false, false
+            local old_menu_seen = false
+            local seen = {}
+            local function walk(node)
+                if type(node) ~= "table" or seen[node] then
+                    return
+                end
+                seen[node] = true
+                if type(node.text) == "string" then
+                    if node.text == "All articles" or node.text:match("^All articles ·") then
+                        title_absent = false
+                    end
+                    if node.text == "0" and node.dimen and node.dimen.y >= bottom_y then
+                        count_bottom = true
+                    end
+                end
+                if node.dimen and node.dimen.y < top_y and type(node.callback) == "function" then
+                    if node.icon == "appbar.search" then
+                        search_top = true
+                    end
+                    if node.icon == "appbar.settings" then
+                        settings_top = true
+                    end
+                end
+                if node.icon == "appbar.menu" then
+                    old_menu_seen = true
+                end
+                if type(node.file) == "string" and node.file:match("icons/refresh%.svg$")
+                    and node.dimen and node.dimen.y < top_y then
+                    sync_top = true
+                end
+                for key, child in pairs(node) do
+                    if key ~= "show_parent" and key ~= "ui" and type(child) == "table" then
+                        walk(child)
+                    end
+                end
+            end
+            walk(screen)
+            local fw = screen.footer_widgets or {}
+            local count_text = fw.count and fw.count.text or "missing"
+            local left_y = screen._footer_left and screen._footer_left.dimen and screen._footer_left.dimen.y or -1
+            local filter_widget = fw.filter
+            local funnel_file = filter_widget and filter_widget[1] and filter_widget[1].file or ""
+            local filter_y = filter_widget and filter_widget.dimen and filter_widget.dimen.y or -1
+            local right_y = screen._footer_right and screen._footer_right.dimen and screen._footer_right.dimen.y or -1
+            table.insert(lines, "footer_count_text=" .. tostring(count_text))
+            table.insert(lines, "footer_left_y=" .. tostring(left_y))
+            table.insert(lines, "filter_onTap_type=" .. type(filter_widget and filter_widget.onTap))
+            if left_y >= bottom_y then
+                count_bottom = true
+            end
+            local funnel_bottom = filter_y >= bottom_y or right_y >= bottom_y
+            local ndots = screen.nav_widgets and screen.nav_widgets.center_dots
+                and #screen.nav_widgets.center_dots or 0
+            table.insert(lines, "center_dots_found=" .. tostring(ndots == 2))
+            table.insert(lines, "home_edge_reduced=" .. tostring(
+                screen.nav_widgets ~= nil and screen.nav_widgets.edge_w == Screen:scaleBySize(6)))
+            table.insert(lines, "home_title_absent=" .. tostring(title_absent))
+            table.insert(lines, "center_sync_top=" .. tostring(sync_top))
+            table.insert(lines, "center_search_top=" .. tostring(search_top))
+            table.insert(lines, "center_settings_top=" .. tostring(settings_top))
+            table.insert(lines, "old_menu_gone=" .. tostring(not old_menu_seen))
+            table.insert(lines, "footer_count_bottom=" .. tostring(count_bottom))
+            table.insert(lines, "footer_filter_found=" .. tostring(funnel_bottom and funnel_file:match("icons/funnel%.svg$") ~= nil))
+            if not filter_widget then
+                error("footer filter button not found")
+            end
+            if type(filter_widget.onTap) == "function" then
+                filter_widget.onTap()
+            elseif type(filter_widget.callback) == "function" then
+                filter_widget.callback()
+            end
+            table.insert(lines, "dialog_after_callback=" .. tostring(inst._filter_dialog ~= nil))
+            UIManager:scheduleIn(1, function()
+                local ok2, err2 = pcall(function()
+                    local dialog_opened = inst._filter_dialog ~= nil
+                    for idx_ = #UIManager._window_stack, 1, -1 do
+                        local w = UIManager._window_stack[idx_].widget or UIManager._window_stack[idx_]
+                        if w and w._alfafeed_filter_dialog then
+                            dialog_opened = true
+                            break
+                        end
+                    end
+                    table.insert(lines, "filter_dialog_opened=" .. tostring(dialog_opened))
+                end)
+                finish(ok and ok2, err or err2)
+            end)
+        end)
+        if not ok then
+            finish(false, err)
+        end
     end)
 end
 
