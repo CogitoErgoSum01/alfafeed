@@ -905,11 +905,12 @@ check("filter dialog picker opens on section tap", function()
     expect(find_row(dialog, "src1") == nil, "source row visible in filter dialog")
     local header = find_row(dialog, "Source folders")
     expect(header ~= nil, "source folders row missing")
-    find_row(dialog, "Folders").onTap()
+    expect(find_row(dialog, "Folders") == nil, "folders view badge still present")
+    find_row(dialog, "List").onTap()
     UIManager:flush()
     local after_badge = UIManager:getTopmostVisibleWidget()
     expect(after_badge == dialog, "filter dialog closed on view mode tap")
-    expect(inst.view_mode == "folders", "view mode not changed by badge tap")
+    expect(inst.view_mode == "list", "view mode not changed by badge tap")
     header = find_row(dialog, "Source folders")
     header.onTap()
     UIManager:flush()
@@ -1574,6 +1575,29 @@ check("sync cancel during images leaves disk cache unchanged and records partial
     sync_plugin:fetch_kept_images(sync_plugin._sync_partial.added)
     expect(sync_plugin._pending_images["https://cancel.example/1"] ~= nil, "kept images not fetched for partial articles")
     sync_plugin:_cleanup_pending_images()
+    return true
+end)
+
+check("saved folders view mode migrates to list on init and shows articles", function()
+    UIManager:reset()
+    local settings_path = tmpbase .. "/settings-migrate.lua"
+    local first = setmetatable({}, { __index = AlfaFeed })
+    first.settings_file = settings_path
+    first.ui = { menu = { registerToMainMenu = function() end } }
+    first:init()
+    first.settings:saveSetting("view_mode", "folders")
+    first.settings:flush()
+    local inst = setmetatable({}, { __index = AlfaFeed })
+    inst.settings_file = settings_path
+    inst.ui = { menu = { registerToMainMenu = function() end } }
+    inst:init()
+    expect(inst.view_mode == "list", "folders view mode not migrated, got " .. tostring(inst.view_mode))
+    inst.news_dir = tmpbase .. "/"
+    inst:showSources()
+    expect(inst.screen_widget ~= nil and inst.screen_widget.items ~= nil, "migrated screen missing")
+    for _, it in ipairs(inst.screen_widget.items) do
+        expect(it.kind == "article", "migrated screen item kind=" .. tostring(it.kind))
+    end
     return true
 end)
 

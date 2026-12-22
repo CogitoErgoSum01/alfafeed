@@ -8,7 +8,7 @@
 
 - **Direct RSS sync**: add feeds by URL or import an OPML subscription file, then tap Sync in the AlfaFeed top bar. Articles download as EPUBs and stay available offline.
 - **Resilient fetching**: every feed is a standard RSS/Atom URL; dead feeds time out and are skipped, so one bad source never blocks the rest of your news.
-- **Three ways to browse**: Folders, List (all files), and Blog cards with thumbnails. Read by source, or scan everything quickly in one list.
+- **Two ways to browse**: List (all files) and Blog cards with thumbnails. Scan everything quickly in one list, filtered by category or source folder.
 - **View & filters**: filter the list by category or by source folder and clear the filter in one tap. Your last view and filter are remembered.
 - **Settings screen**: tap the gear in the top bar to reach every configuration area in one list (areas land per linked issue; unwired ones say so).
 - **Reading comfort**: full-height article reader with estimated minutes-to-read, plus KOReader's font, size and spacing settings.
@@ -21,10 +21,6 @@
 <img src="docs/screenshots/blog-cards.png" alt="Blog cards view: articles with preview text" width="500">
 
 *Blog cards view: articles with preview text for quick scanning.*
-
-<img src="docs/screenshots/folders.png" alt="Folders view: news sources grouped by category, with article counts" width="500">
-
-*Folders view: sources grouped by category, with the active filter noted.*
 
 <img src="docs/screenshots/list.png" alt="List view: every article as a title and meta line" width="500">
 
