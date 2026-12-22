@@ -16,6 +16,25 @@ navigation stack. Search results keep their title and the funnel
 button in the top bar; only the home list uses the centered actions
 and footer placement.
 
+The funnel button opens the View & filters screen (a full screen
+with the same back/title/close bar as settings, not a modal) whose
+main entries are View, Order by and Feed filtering rows, each
+opening its own full screen: View lists List and Blog cards, Order
+by lists its seven options, and Feed filtering lists every feed
+inline in that screen with an All feeds row that clears the filter.
+Order by offers
+seven options: Date added (newest downloaded file first), Date
+published (newest publication date first), Feed (grouped by feed
+name, newest first within each feed), Name (title A-Z), Random
+(shuffled with a fresh seed, arranged so neighbours never share a
+feed when more than one feed is present, stable across opens until a sync or a
+re-tap on Random), Read (read articles first) and Unread (unread
+articles first). Random is the default when no order was ever
+selected; the selection persists across sessions and applies to the
+home list in both views. The screen's Defaults navbar icon (refresh
+glyph next to Back, after a confirmation) also resets view, filter
+and order to defaults. Search results keep their collection order.
+
 The gear glyph (`appbar.settings`) in the top bar's right-side cluster
 opens a dedicated settings widget in place of the current AlfaFeed
 screen: the list screen closes underneath and is recreated on return.
