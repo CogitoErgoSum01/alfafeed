@@ -267,6 +267,68 @@ describe("greader account transport", function()
         end)
     end)
 
+    describe("read ids fetch", function()
+        it("pages items/ids with the read tag and converts decimal ids to tag ids", function()
+            local inst = account_sync()
+            local seen_paths = {}
+            local seen_params = {}
+            inst._greader_request = function(_, path, params)
+                table.insert(seen_paths, path)
+                table.insert(seen_params, params)
+                if not params.c then
+                    return {
+                        itemRefs = { { id = 1797368388333113 } },
+                        continuation = "tok2",
+                    }
+                end
+                assert.are.equal("tok2", params.c)
+                return { itemRefs = { { id = "1797368388333903" } } }
+            end
+            local ids, err = inst:_greader_read_ids("feed/97")
+            assert.is_nil(err)
+            assert.is_true(ids["tag:google.com,2005:reader/item/000662b270512e39"])
+            assert.is_true(ids["tag:google.com,2005:reader/item/000662b27051314f"])
+            assert.are.equal("reader/api/0/stream/items/ids", seen_paths[1])
+            assert.are.equal("feed/97", seen_params[1].s)
+            assert.are.equal("user/-/state/com.google/read", seen_params[1].it)
+            assert.are.equal(2, #seen_params)
+        end)
+
+        it("returns nil and the error when the request fails", function()
+            local inst = account_sync()
+            inst._greader_request = function() return nil, "boom" end
+            local ids, err = inst:_greader_read_ids("feed/97")
+            assert.is_nil(ids)
+            assert.are.equal("boom", err)
+        end)
+    end)
+
+    describe("stream contents fetch", function()
+        it("follows continuation and merges item pages", function()
+            local inst = account_sync()
+            local seen_paths = {}
+            inst._greader_request = function(_, path, params)
+                table.insert(seen_paths, path)
+                if not params.c then
+                    return {
+                        items = { { id = "i1" }, { id = "i2" } },
+                        continuation = "tok2",
+                    }
+                end
+                assert.are.equal("tok2", params.c)
+                return { items = { { id = "i3" } } }
+            end
+            local items, err = inst:_greader_stream_contents("user/-/state/com.google/reading-list")
+            assert.is_nil(err)
+            assert.are.equal(3, #items)
+            assert.are.equal("i1", items[1].id)
+            assert.are.equal("i3", items[3].id)
+            assert.are.equal(
+                "reader/api/0/stream/contents/user%2F-%2Fstate%2Fcom.google%2Freading-list",
+                seen_paths[1])
+        end)
+    end)
+
     describe("http plumbing", function()
         it("fetch_raw passes method, headers and body through", function()
             local inst = new_sync()

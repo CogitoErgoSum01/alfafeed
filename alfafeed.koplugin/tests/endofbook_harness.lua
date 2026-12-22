@@ -1952,6 +1952,322 @@ check("saved folders view mode migrates to list on init and shows articles", fun
     return true
 end)
 
+check("read state sync imports server read ids without fetching articles", function()
+    UIManager:reset()
+    write_test_opml()
+    local inst = new_instance(bfile)
+    inst.path = script_dir .. "/.."
+    inst.export_dir = tmpbase .. "/src"
+    local sync_plugin = inst:loadSyncPlugin()
+    expect(sync_plugin ~= nil, "sync plugin unavailable")
+    sync_plugin.sources = {}
+    local read_id = "tag:google.com,2005:reader/item/000662b270512e39"
+    local unread_id = "tag:google.com,2005:reader/item/000662b27051314f"
+    sync_plugin.cache = {
+        { title = "Read One", url = "https://readstatus.example/1", source = "readfeed",
+          published_at = "Mon, 01 Jan 2024 00:00:00 GMT", server_id = read_id },
+        { title = "Unread One", url = "https://readstatus.example/2", source = "readfeed",
+          published_at = "Mon, 01 Jan 2024 00:00:00 GMT", server_id = unread_id },
+    }
+    local fetch_calls = 0
+    sync_plugin:addSource({
+        name = "readfeed", url = "account://feed/97", enabled = true, fetch_images = false,
+        transport = "account", server_id = "feed/97",
+        fetch = function()
+            fetch_calls = fetch_calls + 1
+            return {}
+        end,
+    })
+    sync_plugin._greader_read_ids = function() return { [read_id] = true } end
+    local result = sync_plugin:sync_read_state(tmpbase .. "/src")
+    expect(fetch_calls == 0, "read state sync fetched articles: " .. fetch_calls)
+    expect(result.read_marked == 1, "read_marked=" .. tostring(result.read_marked))
+    expect(result.read_paths ~= nil and #result.read_paths == 1,
+        "read_paths count=" .. tostring(result.read_paths and #result.read_paths))
+    local by_id = {}
+    for _, a in ipairs(sync_plugin.cache) do if a.server_id then by_id[a.server_id] = a end end
+    expect(by_id[read_id] ~= nil and by_id[read_id].is_read == true, "read article is_read not set in cache")
+    expect(by_id[unread_id] ~= nil and by_id[unread_id].is_read ~= true, "unread article wrongly marked read")
+    expect(result.read_paths[1] == sync_plugin:epub_path(by_id[read_id], tmpbase .. "/src"),
+        "read path mismatch: " .. tostring(result.read_paths[1]))
+    local id_calls = 0
+    sync_plugin._greader_read_ids = function() id_calls = id_calls + 1 return {} end
+    local sync_result = sync_plugin:sync(tmpbase .. "/src", function() return true end)
+    expect(id_calls == 0, "article sync imported read ids: " .. id_calls)
+    expect(sync_result.read_paths == nil, "article sync returned read_paths")
+    return true
+end)
+
+check("read state sync surfaces flush error and pending count", function()
+    UIManager:reset()
+    write_test_opml()
+    local inst = new_instance(bfile)
+    inst.path = script_dir .. "/.."
+    inst.export_dir = tmpbase .. "/src"
+    local sync_plugin = inst:loadSyncPlugin()
+    expect(sync_plugin ~= nil, "sync plugin unavailable")
+    sync_plugin.sources = {}
+    sync_plugin.read_marks_pending = { ["tag:pending"] = true }
+    sync_plugin._flush_read_marks = function() return nil, "token request failed" end
+    local result = sync_plugin:sync_read_state(tmpbase .. "/src")
+    expect(result.read_marks_sent == 0, "read_marks_sent=" .. tostring(result.read_marks_sent))
+    expect(result.read_marks_error == "token request failed",
+        "read_marks_error=" .. tostring(result.read_marks_error))
+    expect(result.read_marks_pending == 1, "read_marks_pending=" .. tostring(result.read_marks_pending))
+    return true
+end)
+
+check("applying read paths marks articles opened", function()
+    UIManager:reset()
+    local inst = new_instance(bfile)
+    inst.path = script_dir .. "/.."
+    inst.settings = {
+        _data = {},
+        readSetting = function(self, key) return self._data[key] end,
+        saveSetting = function(self, key, value) self._data[key] = value end,
+        flush = function() end,
+    }
+    inst:_applyReadPaths({ afile })
+    expect(inst.settings._data.opened_articles ~= nil and inst.settings._data.opened_articles[afile] == true,
+        "read path not recorded as opened")
+    return true
+end)
+
+check("network connected and open schedule read state sync once, offline skips", function()
+    UIManager:reset()
+    local inst = new_instance(bfile)
+    inst.path = script_dir .. "/.."
+    inst.screen_widget = { title = "list" }
+    local scheduled = {}
+    UIManager.scheduleIn = function(_, _, fn) table.insert(scheduled, fn) end
+    local runs = 0
+    inst._runReadStateSync = function() runs = runs + 1 end
+    inst._networkOnline = function() return true end
+    inst:onNetworkConnected()
+    inst:onNetworkConnected()
+    expect(#scheduled == 1, "duplicate read state sync scheduled: " .. #scheduled)
+    scheduled[1]()
+    expect(runs == 1, "read state sync did not run, count=" .. runs)
+    inst._networkOnline = function() return false end
+    inst:onNetworkConnected()
+    expect(#scheduled == 2, "offline reconnect not scheduled for check")
+    scheduled[2]()
+    expect(runs == 1, "offline read state sync ran, count=" .. runs)
+    local opens = 0
+    inst._scheduleReadStateSync = function() opens = opens + 1 end
+    inst.screen_widget = nil
+    inst:open()
+    expect(opens == 1, "open did not schedule read state sync")
+    return true
+end)
+
+check("read state sync heals server ids by canonical url", function()
+    UIManager:reset()
+    write_test_opml()
+    local inst = new_instance(bfile)
+    inst.path = script_dir .. "/.."
+    inst.export_dir = tmpbase .. "/src"
+    local sync_plugin = inst:loadSyncPlugin()
+    expect(sync_plugin ~= nil, "sync plugin unavailable")
+    sync_plugin.sources = {}
+    local server_id = "tag:google.com,2005:reader/item/000662b2705136ce"
+    local url = "https://fs.blog/knowledge-project-podcast/geoffrey-cain/"
+    sync_plugin.cache = {
+        { title = "Steve Jobs in Exile", url = url, source = "Learning",
+          published_at = "Thu, 27 Aug 2026 03:50:00 -0600" },
+    }
+    sync_plugin._greader_read_ids = function() return { [server_id] = true } end
+    sync_plugin._greader_stream_contents = function()
+        return {
+            { id = server_id, title = "Steve Jobs in Exile",
+              canonical = { { href = url } }, published = 1788000000 },
+        }
+    end
+    local result = sync_plugin:sync_read_state(tmpbase .. "/src")
+    local healed = sync_plugin.cache[1]
+    expect(healed.server_id == server_id, "server_id not healed: " .. tostring(healed.server_id))
+    expect(healed.is_read == true, "healed article not marked read")
+    expect(result.read_paths ~= nil and #result.read_paths == 1,
+        "read_paths count=" .. tostring(result.read_paths and #result.read_paths))
+    local path = sync_plugin:epub_path(healed, tmpbase .. "/src")
+    expect(sync_plugin:queue_read_mark_for_path(path, tmpbase .. "/src") == true,
+        "healed article does not queue read marks")
+    return true
+end)
+
+check("storeArticle upgrades server_id on duplicate exact url", function()
+    UIManager:reset()
+    write_test_opml()
+    local inst = new_instance(bfile)
+    inst.path = script_dir .. "/.."
+    local sync_plugin = inst:loadSyncPlugin()
+    expect(sync_plugin ~= nil, "sync plugin unavailable")
+    sync_plugin.sources = {}
+    sync_plugin.cache = {}
+    sync_plugin.cache_keys = {}
+    local sid = "tag:google.com,2005:reader/item/000662b2705136ce"
+    expect(sync_plugin:storeArticle({ title = "Story One", url = "https://example.com/story-one",
+        source = "directfeed", published_at = "Thu, 27 Aug 2026 03:50:00 -0600" }) == true,
+        "direct article not stored")
+    expect(sync_plugin:storeArticle({ title = "Story One", url = "https://example.com/story-one",
+        source = "accountfeed", published_at = "Thu, 27 Aug 2026 09:50:00 GMT", server_id = sid }) == false,
+        "duplicate account article stored as new")
+    expect(#sync_plugin.cache == 1, "duplicate created second cache entry: " .. #sync_plugin.cache)
+    expect(sync_plugin.cache[1].server_id == sid,
+        "existing entry not upgraded: " .. tostring(sync_plugin.cache[1].server_id))
+    return true
+end)
+
+check("storeArticle upgrades server_id on normalized url variant", function()
+    UIManager:reset()
+    write_test_opml()
+    local inst = new_instance(bfile)
+    inst.path = script_dir .. "/.."
+    local sync_plugin = inst:loadSyncPlugin()
+    expect(sync_plugin ~= nil, "sync plugin unavailable")
+    sync_plugin.sources = {}
+    sync_plugin.cache = {}
+    sync_plugin.cache_keys = {}
+    local sid = "tag:google.com,2005:reader/item/000662b2705136ce"
+    expect(sync_plugin:storeArticle({ title = "Story One",
+        url = "http://www.example.com/story-one/?utm_source=newsletter#top",
+        source = "directfeed", published_at = "Thu, 27 Aug 2026 03:50:00 -0600" }) == true,
+        "direct variant article not stored")
+    expect(sync_plugin:storeArticle({ title = "Story One", url = "https://example.com/story-one",
+        source = "accountfeed", published_at = "Thu, 27 Aug 2026 09:50:00 GMT", server_id = sid }) == false,
+        "normalized duplicate stored as new")
+    expect(#sync_plugin.cache == 1, "normalized duplicate created second entry: " .. #sync_plugin.cache)
+    expect(sync_plugin.cache[1].server_id == sid,
+        "normalized existing entry not upgraded: " .. tostring(sync_plugin.cache[1].server_id))
+    return true
+end)
+
+check("targeted heal assigns server_id via subscription feed stream", function()
+    UIManager:reset()
+    write_test_opml()
+    local inst = new_instance(bfile)
+    inst.path = script_dir .. "/.."
+    inst.export_dir = tmpbase .. "/src"
+    local sync_plugin = inst:loadSyncPlugin()
+    expect(sync_plugin ~= nil, "sync plugin unavailable")
+    sync_plugin.sources = {}
+    local sid = "tag:google.com,2005:reader/item/000662b2705136ce"
+    sync_plugin.cache = {
+        { title = "Steve Jobs in Exile", url = "https://www.fs.blog/knowledge-project-podcast/geoffrey-cain/",
+          source = "Learning", published_at = "Thu, 27 Aug 2026 03:50:00 -0600" },
+    }
+    sync_plugin.cache_keys = { ["https://www.fs.blog/knowledge-project-podcast/geoffrey-cain/"] = true }
+    sync_plugin.server_account = { url = "https://192.168.1.94:8023", username = "joe", password = "testpass" }
+    sync_plugin._greader_read_ids = function() return { [sid] = true } end
+    sync_plugin._greader_subscriptions = function()
+        return {
+            { id = "feed/21", title = "Farnam Street", html_url = "https://fs.blog/feed/" },
+        }
+    end
+    sync_plugin._greader_stream_contents = function(_, stream_id)
+        if stream_id == "user/-/state/com.google/reading-list" then
+            return {}
+        end
+        expect(stream_id == "feed/21", "targeted stream not feed/21: " .. tostring(stream_id))
+        return {
+            { id = sid, title = "Steve Jobs in Exile",
+              canonical = { { href = "https://fs.blog/knowledge-project-podcast/geoffrey-cain" } },
+              published = 1788000000 },
+        }
+    end
+    local result = sync_plugin:sync_read_state(tmpbase .. "/src")
+    local healed = sync_plugin.cache[1]
+    expect(healed.server_id == sid, "targeted heal did not assign: " .. tostring(healed.server_id))
+    expect(healed.is_read == true, "targeted healed article not marked read")
+    expect(result.read_paths ~= nil and #result.read_paths == 1,
+        "targeted read_paths count=" .. tostring(result.read_paths and #result.read_paths))
+    return true
+end)
+
+check("targeted heal does not assign on host mismatch url", function()
+    UIManager:reset()
+    write_test_opml()
+    local inst = new_instance(bfile)
+    inst.path = script_dir .. "/.."
+    inst.export_dir = tmpbase .. "/src"
+    local sync_plugin = inst:loadSyncPlugin()
+    expect(sync_plugin ~= nil, "sync plugin unavailable")
+    sync_plugin.sources = {}
+    sync_plugin.cache = {
+        { title = "Steve Jobs in Exile", url = "https://feeds.example.com/~r/hostmix/~4/xyz",
+          source = "Farnam Street", published_at = "Thu, 27 Aug 2026 03:50:00 -0600" },
+    }
+    sync_plugin.server_account = { url = "https://192.168.1.94:8023", username = "joe", password = "testpass" }
+    sync_plugin._greader_read_ids = function() return {} end
+    sync_plugin._greader_subscriptions = function()
+        return {
+            { id = "feed/21", title = "Farnam Street", html_url = "https://fs.blog/feed/" },
+        }
+    end
+    sync_plugin._greader_stream_contents = function(_, stream_id)
+        if stream_id == "user/-/state/com.google/reading-list" then
+            return {}
+        end
+        return {
+            { id = "tag:google.com,2005:reader/item/000662b2705136ce", title = "Steve Jobs in Exile",
+              canonical = { { href = "https://fs.blog/knowledge-project-podcast/geoffrey-cain" } },
+              published = 1787824200 },
+        }
+    end
+    sync_plugin:sync_read_state(tmpbase .. "/src")
+    expect(sync_plugin.cache[1].server_id == nil,
+        "host mismatch url wrongly assigned: " .. tostring(sync_plugin.cache[1].server_id))
+    return true
+end)
+
+check("wifi toggle flushes pending marks without list screen", function()
+    UIManager:reset()
+    local inst = new_instance(bfile)
+    inst.screen_widget = nil
+    local scheduled = {}
+    UIManager.scheduleIn = function(_, _, fn) table.insert(scheduled, fn) end
+    local flushes, runs = 0, 0
+    inst._flushPendingReadMarks = function() flushes = flushes + 1 end
+    inst._runReadStateSync = function() runs = runs + 1 end
+    inst._networkOnline = function() return true end
+    inst:onNetworkConnected()
+    expect(#scheduled == 1, "wifi toggle did not schedule: " .. #scheduled)
+    scheduled[1]()
+    expect(flushes == 1, "wifi toggle without list did not flush: " .. flushes)
+    expect(runs == 0, "wifi toggle without list ran full sync: " .. runs)
+    return true
+end)
+
+check("read state sync queues locally opened healed articles", function()
+    UIManager:reset()
+    local inst = new_instance(bfile)
+    inst.news_dir = tmpbase .. "/src"
+    local queued, flushed = {}, 0
+    local fake = {
+        cache = {
+            { title = "Opened Orphan", server_id = "tag:opened", _path = "/src/opened.epub" },
+            { title = "Server Read", server_id = "tag:read", is_read = true, _path = "/src/read.epub" },
+            { title = "Unopened", server_id = "tag:unopened", _path = "/src/unopened.epub" },
+        },
+        sync_read_state = function() return { read_paths = {} } end,
+        epub_path = function(_, article) return article._path end,
+        queue_read_mark = function(_, sid) table.insert(queued, sid) return true end,
+        _flush_read_marks = function() flushed = flushed + 1 return 1 end,
+    }
+    inst.loadSyncPlugin = function() return fake end
+    inst.settings = {
+        _data = { opened_articles = { ["/src/opened.epub"] = true, ["/src/read.epub"] = true } },
+        readSetting = function(self, key) return self._data[key] end,
+        saveSetting = function(self, key, value) self._data[key] = value end,
+        flush = function() end,
+    }
+    inst:_runReadStateSync()
+    expect(#queued == 1 and queued[1] == "tag:opened",
+        "sweep queued=" .. table.concat(queued, ","))
+    expect(flushed == 1, "sweep did not flush: " .. flushed)
+    return true
+end)
+
 print(string.format("passes=%d failures=%d", passes, failures))
 os.execute("rm -rf " .. tmpbase)
 if failures > 0 then os.exit(1) end
