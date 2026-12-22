@@ -75,7 +75,7 @@ EOF
             return 1
         fi
     elif [ "$scenario" = "home_relocate1" ]; then
-        if ! grep -qx "driver_ok=true" "$home_dir/result.txt" || ! grep -qx "home_title_absent=true" "$home_dir/result.txt" || ! grep -qx "center_dots_found=true" "$home_dir/result.txt" || ! grep -qx "home_edge_reduced=true" "$home_dir/result.txt" || ! grep -qx "center_sync_top=true" "$home_dir/result.txt" || ! grep -qx "center_search_top=true" "$home_dir/result.txt" || ! grep -qx "center_settings_top=true" "$home_dir/result.txt" || ! grep -qx "old_menu_gone=true" "$home_dir/result.txt" || ! grep -qx "footer_count_bottom=true" "$home_dir/result.txt" || ! grep -qx "footer_filter_found=true" "$home_dir/result.txt" || ! grep -qx "filter_dialog_opened=true" "$home_dir/result.txt"; then
+        if ! grep -qx "driver_ok=true" "$home_dir/result.txt" || ! grep -qx "home_title_absent=true" "$home_dir/result.txt" || ! grep -qx "center_dots_found=true" "$home_dir/result.txt" || ! grep -qx "home_edge_reduced=true" "$home_dir/result.txt" || ! grep -qx "dummy_cover_found=true" "$home_dir/result.txt" || ! grep -qx "center_sync_top=true" "$home_dir/result.txt" || ! grep -qx "center_search_top=true" "$home_dir/result.txt" || ! grep -qx "center_settings_top=true" "$home_dir/result.txt" || ! grep -qx "old_menu_gone=true" "$home_dir/result.txt" || ! grep -qx "footer_count_bottom=true" "$home_dir/result.txt" || ! grep -qx "footer_filter_found=true" "$home_dir/result.txt" || ! grep -qx "filter_dialog_opened=true" "$home_dir/result.txt"; then
             echo "FAIL [home_relocate1] result assertions"
             return 1
         fi

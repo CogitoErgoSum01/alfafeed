@@ -2641,6 +2641,51 @@ check("random order stable across collects until cleared, seeds differ", functio
     return true
 end)
 
+check("blog imageless articles show dummy cover, list view does not", function()
+    UIManager:reset()
+    local inst = new_instance(bfile)
+    inst.path = script_dir .. "/.."
+    inst.view_mode = "blog"
+    local function find_file(root, suffix)
+        local seen = {}
+        local function walk(node)
+            if type(node) ~= "table" or seen[node] then
+                return nil
+            end
+            seen[node] = true
+            if type(node.file) == "string" and node.file:match(suffix .. "$") then
+                return node
+            end
+            for key, child in pairs(node) do
+                if key ~= "show_parent" and key ~= "ui" and type(child) == "table" then
+                    local found = walk(child)
+                    if found then
+                        return found
+                    end
+                end
+            end
+            return nil
+        end
+        return walk(root)
+    end
+    local items = {
+        { kind = "article", title = "With Cover", path = "/tmp/with.epub", image_path = "/tmp/real-cover.png",
+          source = "FeedA", mtime = 2000, opened = false, meta = "FeedA" },
+        { kind = "article", title = "No Cover", path = "/tmp/none.epub", image_path = false,
+          source = "FeedA", mtime = 1000, opened = false, meta = "FeedA" },
+    }
+    inst:makeScreen("T", items)
+    local scr = inst.screen_widget
+    expect(scr ~= nil, "blog screen not shown")
+    expect(find_file(scr, "real%-cover%.png") ~= nil, "real cover missing in blog view")
+    expect(find_file(scr, "dummy%-cover%.svg") ~= nil, "dummy cover missing for imageless blog article")
+    inst.view_mode = "list"
+    inst:showAllArticles(true)
+    local list_scr = inst.screen_widget
+    expect(find_file(list_scr, "dummy%-cover%.svg") == nil, "dummy cover shown in list view")
+    return true
+end)
+
 print(string.format("passes=%d failures=%d", passes, failures))
 os.execute("rm -rf " .. tmpbase)
 if failures > 0 then os.exit(1) end
