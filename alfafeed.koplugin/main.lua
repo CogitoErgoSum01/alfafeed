@@ -36,11 +36,14 @@ local _ = require("gettext")
 local Screen = Device.screen
 local T = require("ffi/util").template
 local show_modal
+local close_modal_backdrop
+local show_feedback_modal
 
 local SETTINGS_FILE_NAME = "alfafeed.lua"
 local CATEGORIES_FILE_NAME = "alfafeed_categories.lua"
 local COVERS_DIR_NAME = "alfafeed_covers"
 local DOWNLOADS_DIR_NAME = "alfafeed_downloads"
+local SERVER_REACH_TIMEOUT = 5
 
 local AlfaFeed = WidgetContainer:extend{
     name = "alfafeed",
@@ -241,6 +244,7 @@ local Row = InputContainer:extend{
     on_tap = nil,
     on_hold = nil,
     show_image = false,
+    icons_dir = nil,
 }
 
 function Row:init()
@@ -271,7 +275,14 @@ function Row:init()
         end
     end
 
-    if not left_widget and self.item and self.item.icon_path then
+    if not left_widget and self.item and self.item.badge_icon then
+        local iw = math.floor(self.height * 0.45)
+        left_w = iw
+        left_widget = CenterContainer:new{
+            dimen = Geom:new{ w = iw, h = self.height },
+            IconWidget:new{ icon = self.item.badge_icon, width = iw, height = iw, alpha = true },
+        }
+    elseif not left_widget and self.item and self.item.icon_path then
         local iw = math.floor(self.height * 0.45)
         local img = makeImage(self.item.icon_path, iw, iw)
         if img then
@@ -280,7 +291,36 @@ function Row:init()
         end
     end
 
-    local text_w = inner_w - (left_w > 0 and (left_w + Size.padding.large) or 0)
+    local badge_widget
+    local badge_w = 0
+    if self.item and self.item.kind == "article" then
+        local opened = self.item.opened == true
+        local badge_icon_size = math.floor(math.min(self.height * 0.42, Screen:scaleBySize(30)))
+        badge_w = badge_icon_size + 2 * Size.padding.large
+        local icon_file = self.icons_dir and (self.icons_dir .. "/" .. (opened and "mail-open.svg" or "mail-closed.svg"))
+        local icon_widget = icon_file and makeImage(icon_file, badge_icon_size, badge_icon_size)
+        if not icon_widget then
+            icon_widget = IconWidget:new{
+                icon = opened and "book.opened" or "bookmark",
+                width = badge_icon_size,
+                height = badge_icon_size,
+                alpha = true,
+            }
+        end
+        badge_widget = CenterContainer:new{
+            dimen = Geom:new{ w = badge_w, h = self.height },
+            FrameContainer:new{
+                padding = Size.padding.small,
+                bordersize = 1,
+                color = Blitbuffer.COLOR_DARK_GRAY,
+                background = opened and Blitbuffer.COLOR_LIGHT_GRAY or Blitbuffer.COLOR_WHITE,
+                radius = math.max(1, math.floor(badge_icon_size / 2)),
+                icon_widget,
+            },
+        }
+    end
+
+    local text_w = inner_w - (left_w > 0 and (left_w + Size.padding.large) or 0) - (badge_w > 0 and (badge_w + Size.padding.large) or 0)
     local title = (self.item and not self.item.hide_title and self.item.title) or ""
     local meta = (self.item and self.item.meta) or ""
     local snippet = (self.item and not self.item.hide_snippet and self.item.snippet) or ""
@@ -314,17 +354,17 @@ function Row:init()
         }
     end
 
-    local row
+    local row_children = { align = "top" }
     if left_widget then
-        row = HorizontalGroup:new{
-            align = "top",
-            left_widget,
-            HorizontalSpan:new{ width = Size.padding.large },
-            LeftContainer:new{ dimen = Geom:new{ w = text_w, h = self.height - 2*Size.padding.small }, text_group },
-        }
-    else
-        row = LeftContainer:new{ dimen = Geom:new{ w = inner_w, h = self.height - 2*Size.padding.small }, text_group }
+        table.insert(row_children, left_widget)
+        table.insert(row_children, HorizontalSpan:new{ width = Size.padding.large })
     end
+    table.insert(row_children, LeftContainer:new{ dimen = Geom:new{ w = text_w, h = self.height - 2*Size.padding.small }, text_group })
+    if badge_widget then
+        table.insert(row_children, HorizontalSpan:new{ width = Size.padding.large })
+        table.insert(row_children, badge_widget)
+    end
+    local row = HorizontalGroup:new(row_children)
 
     self[1] = FrameContainer:new{
         padding = Size.padding.small,
@@ -532,6 +572,9 @@ function NewsScreen:build()
     local sep = LineWidget:new{ dimen = Geom:new{ w = sw, h = Size.line.medium }, background = Blitbuffer.COLOR_DARK_GRAY }
 
     local row_h = (self.view_mode == "blog") and math.floor(sh * 0.21) or Screen:scaleBySize(48)
+    if self.compact_rows then
+        row_h = math.min(row_h, Screen:scaleBySize(80))
+    end
     local pager_probe = TextWidget:new{ text = "1 / 1", face = Font:getFace("smallinfofont") }
     local footer_h = math.max(btn_size, pager_probe:getSize().h) + Size.padding.small * 2
     local list_h = sh - top_bar:getSize().h - sep:getSize().h - footer_h
@@ -552,6 +595,7 @@ function NewsScreen:build()
         table.insert(rows, Row:new{
             width = sw,
             height = row_h,
+            icons_dir = self.logo_path and (self.logo_path:match("^(.*)/[^/]+$") .. "/icons") or nil,
             item = item,
             show_image = (self.view_mode == "blog" and item.kind == "article"),
             on_tap = item.callback,
@@ -645,6 +689,11 @@ function AlfaFeed:init()
     if self.view_mode ~= "list" and self.view_mode ~= "blog" then
         self.view_mode = "list"
     end
+    self.server_account = {
+        url = self.settings:readSetting("server_url") or "",
+        username = self.settings:readSetting("server_username") or "",
+        password = self.settings:readSetting("server_password") or "",
+    }
     self.active_filter = self.settings:readSetting("active_filter")
     self.nav_stack = {}
     self:loadCategoryMap()
@@ -655,10 +704,50 @@ function AlfaFeed:detectDefaultDir()
     return DataStorage:getFullDataDir() .. "/" .. DOWNLOADS_DIR_NAME .. "/"
 end
 
+function AlfaFeed:_diskServerTrio()
+    local handle = io.open(self.settings_file, "r")
+    if not handle then
+        return nil
+    end
+    handle:close()
+    local ok, fresh = pcall(function() return LuaSettings:open(self.settings_file) end)
+    if not ok or not fresh then
+        return nil
+    end
+    return {
+        url = fresh:readSetting("server_url") or "",
+        username = fresh:readSetting("server_username") or "",
+        password = fresh:readSetting("server_password") or "",
+    }
+end
+
+function AlfaFeed:_refreshServerAccount()
+    local disk = self:_diskServerTrio()
+    if disk then
+        self.server_account = disk
+    end
+    if not self.server_account then
+        self.server_account = { url = "", username = "", password = "" }
+    end
+    return self.server_account
+end
+
 function AlfaFeed:saveSettings()
+    local disk = self:_diskServerTrio()
+    if disk and self.settings and type(self.settings.data) == "table" then
+        local keys = { url = "server_url", username = "server_username", password = "server_password" }
+        for field, key in pairs(keys) do
+            if disk[field] == "" then
+                self.settings.data[key] = nil
+            else
+                self.settings.data[key] = disk[field]
+            end
+        end
+    end
     self.settings:saveSetting("news_dir", self.news_dir)
     self.settings:saveSetting("view_mode", self.view_mode)
     self.settings:saveSetting("active_filter", self.active_filter)
+    self.settings:saveSetting("opened_articles", self:_openedArticlePaths())
     self.settings:flush()
 end
 
@@ -709,6 +798,32 @@ function AlfaFeed:saveCategoryForSource(old_name, new_name, category)
         m[new_name] = category
     end
     self:saveCategoryMap()
+end
+
+function AlfaFeed:_openedArticlePaths()
+    if type(self._opened_article_paths) == "table" then
+        return self._opened_article_paths
+    end
+    local paths = {}
+    if self.settings and self.settings.readSetting then
+        local saved = self.settings:readSetting("opened_articles")
+        if type(saved) == "table" then
+            paths = saved
+        end
+    end
+    self._opened_article_paths = paths
+    return paths
+end
+
+function AlfaFeed:_markArticleOpened(path)
+    if not path then return end
+    local paths = self:_openedArticlePaths()
+    paths[path] = true
+    self._opened_article_paths = paths
+    if self.settings then
+        self.settings:saveSetting("opened_articles", paths)
+        if self.settings.flush then self.settings:flush() end
+    end
 end
 
 function AlfaFeed:categoryForSource(source_name)
@@ -861,6 +976,7 @@ end
 
 function AlfaFeed:collectArticles(source_path, source_name)
     local items = {}
+    local opened_paths = self:_openedArticlePaths()
     if not source_path or lfs.attributes(source_path, "mode") ~= "directory" then return items end
     for entry in lfs.dir(source_path) do
         if entry ~= "." and entry ~= ".." and isNewsFile(entry) then
@@ -881,6 +997,7 @@ function AlfaFeed:collectArticles(source_path, source_name)
                         path = full,
                         source = source,
                         mtime = mtime,
+                        opened = opened_paths[full] == true,
                         hide_title = flags.show_title == false,
                         hide_snippet = flags.show_description == false,
                         hide_image = flags.show_image == false,
@@ -900,6 +1017,7 @@ end
 
 function AlfaFeed:collectAllArticles()
     local all = {}
+    local opened_paths = self:_openedArticlePaths()
     local dir = normalizePath(self.news_dir)
     if not dir or lfs.attributes(dir, "mode") ~= "directory" then return all end
     local function walk(path, source_name)
@@ -925,6 +1043,7 @@ function AlfaFeed:collectAllArticles()
                             path = full,
                             source = source,
                             mtime = mtime,
+                            opened = opened_paths[full] == true,
                             hide_title = flags.show_title == false,
                             hide_snippet = flags.show_description == false,
                             hide_image = flags.show_image == false,
@@ -944,13 +1063,81 @@ function AlfaFeed:collectAllArticles()
     return all
 end
 
+local function valid_server_url(url)
+    if type(url) ~= "string" then
+        return false
+    end
+    local rest = url:match("^https?://(%S+)$")
+    if not rest then
+        return false
+    end
+    local hostport = rest:match("^([^/]+)")
+    local host = hostport:match("^(.+):%d+$") or hostport
+    if host:match("^%b[]$") then
+        return host:match("^%[[0-9a-fA-F:]+%]$") ~= nil
+    end
+    if not host:match("^[A-Za-z0-9.-]+$") then
+        return false
+    end
+    if host:sub(1, 1) == "." or host:sub(1, 1) == "-" or host:sub(-1) == "." or host:sub(-1) == "-" then
+        return false
+    end
+    if host:find("..", 1, true) then
+        return false
+    end
+    return host == "localhost" or host:find(".", 1, true) ~= nil
+end
+
+function AlfaFeed:_tcp_connect(host, port, timeout)
+    local socket = require("socket")
+    local conn = socket.tcp()
+    conn:settimeout(timeout)
+    local ok, err = conn:connect(host, port)
+    conn:close()
+    return ok ~= nil, err
+end
+
+function AlfaFeed:_hostReachable(url)
+    local scheme = url:match("^(https?)://")
+    local rest = url:match("^https?://(%S+)$")
+    if not scheme or not rest then
+        return false, "invalid URL"
+    end
+    local hostport = rest:match("^([^/]+)")
+    local host, port = hostport:match("^(.+):(%d+)$")
+    if not host then
+        host = hostport
+        port = scheme == "https" and "443" or "80"
+    end
+    if host:match("^%b[]$") then
+        host = host:sub(2, -2)
+    end
+    return self:_tcp_connect(host, tonumber(port), SERVER_REACH_TIMEOUT)
+end
+
+function AlfaFeed:_serverAccount()
+    local account = self.server_account
+    if type(account) ~= "table" then
+        return nil
+    end
+    local url = tostring(account.url or ""):gsub("/+$", "")
+    local username = tostring(account.username or "")
+    local password = tostring(account.password or "")
+    if url == "" or username == "" or password == "" then
+        return nil
+    end
+    return { url = url, username = username, password = password }
+end
+
 function AlfaFeed:loadSyncPlugin()
     local path = (self.path and (self.path .. "/sync.lua")) or (DataStorage:getDataDir() .. "/plugins/alfafeed.koplugin/sync.lua")
     local ok, AlfaFeedSync = pcall(dofile, path)
     if not ok or type(AlfaFeedSync) ~= "table" then
         return nil, AlfaFeedSync
     end
-    return AlfaFeedSync:new({})
+    local plugin = AlfaFeedSync:new({})
+    plugin.server_account = self:_serverAccount()
+    return plugin
 end
 
 function AlfaFeed:syncNow()
@@ -1155,7 +1342,8 @@ function AlfaFeed:syncNow()
             if ok then
                 self:refresh()
                 local sync_lines = {
-                    { icon = "check", text = T(_("Synced: +%1 new, %2 total"), result.added, result.total) },
+                    { icon = "check", text = T(_("Fetched: %1, new: +%2, %3 total"),
+                        result.fetched or 0, result.added, result.total) },
                     { icon = "book.opened", text = T(_("Exported: %1"), result.exported) },
                     { icon = "wifi", text = T(_("Images: %1 fetched, %2 failed, %3 skipped"),
                         result.images_fetched or 0, result.images_failed or 0, result.images_skipped or 0) },
@@ -1163,6 +1351,11 @@ function AlfaFeed:syncNow()
                 if result.failed and result.failed > 0 then
                     table.insert(sync_lines, { icon = "notice-warning",
                         text = T(_("Errors: %1 sources failed"), result.failed) })
+                    for failure_idx = 1, #(result.failures or {}) do
+                        local failure = result.failures[failure_idx]
+                        table.insert(sync_lines, { icon = "notice-warning",
+                            text = T(_("%1: %2"), failure.name, tostring(failure.err):sub(1, 120)) })
+                    end
                 end
                 show_summary(sync_lines)
                 return
@@ -1221,6 +1414,7 @@ function AlfaFeed:makeScreen(title, items, opts)
         on_sync = function() self:syncNow() end,
         navbar_left = opts.navbar_left,
         navbar_right = opts.navbar_right,
+        compact_rows = opts.compact_rows,
         show_parent = self,
     }
     self.screen_widget = screen
@@ -1357,9 +1551,9 @@ end
 
 function AlfaFeed:showSettings()
     local entries = {
-        { name = _("Import/export OPML"), icon = "appbar.filebrowser", issue = 30 },
         { name = _("Article expiration"), icon = "info", issue = 27 },
-        { name = _("View & manage feeds"), icon = "appbar.menu", issue = 29 },
+        { name = _("Feeds"), icon = "appbar.menu", issue = 29 },
+        { name = _("Servers"), icon = "wifi", issue = 118 },
         { name = _("Fetch-time tag/category filtering"), icon = "appbar.search", issue = 26 },
         { name = _("Storage"), icon = "info", issue = 24 },
         { name = _("Credits & sponsorship"), icon = "star.full", issue = 28 },
@@ -1369,6 +1563,8 @@ function AlfaFeed:showSettings()
         local callback
         if entry.issue == 29 then
             callback = function() self:showFeedManager() end
+        elseif entry.issue == 118 then
+            callback = function() self:showServersList() end
         elseif entry.issue == 24 then
             callback = function() self:showStorage() end
         else
@@ -1391,6 +1587,226 @@ function AlfaFeed:showSettings()
     end
     self.settings_widget = SettingsScreen:new{ items = items, show_parent = self }
     UIManager:show(self.settings_widget)
+end
+
+function AlfaFeed:showServersList()
+    if self.settings_widget then
+        UIManager:close(self.settings_widget)
+        self.settings_widget = nil
+    end
+    local account = self:_refreshServerAccount()
+    local items = {}
+    if account.url ~= "" then
+        table.insert(items, {
+            icon = "wifi",
+            title = account.url,
+            callback = function() self:showServerAccount() end,
+        })
+    else
+        table.insert(items, {
+            icon = "wifi",
+            title = _("No servers configured"),
+            callback = function() end,
+        })
+    end
+    table.insert(items, {
+        icon = "plus",
+        title = _("Add server"),
+        callback = function() self:showServerAccount(true) end,
+    })
+    self.settings_widget = SettingsScreen:new{
+        items = items,
+        show_parent = self,
+        title = _("Servers"),
+        on_close = function()
+            if self.settings_widget then
+                UIManager:close(self.settings_widget)
+                self.settings_widget = nil
+            end
+            self:showSettings()
+        end,
+    }
+    UIManager:show(self.settings_widget)
+end
+
+function AlfaFeed:showServerAccount(fresh)
+    if self.settings_widget then
+        UIManager:close(self.settings_widget)
+        self.settings_widget = nil
+    end
+    if fresh then
+        self.server_account = { url = "", username = "", password = "" }
+    else
+        self:_refreshServerAccount()
+    end
+    local account = self.server_account
+    local function masked(value)
+        return value ~= "" and "••••••" or _("Not set")
+    end
+    local function editAccountField(field, title, hint, input_type)
+        local dialog
+        local buttons = {
+            {
+                text = _("Cancel"),
+                id = "close",
+                callback = function()
+                    UIManager:close(dialog)
+                end,
+            },
+        }
+        table.insert(buttons, {
+            text = _("Save"),
+            is_enter_default = true,
+            callback = function()
+                local value = dialog:getInputText() or ""
+                local function finish_save()
+                    account[field] = value
+                    self.settings:saveSetting("server_url", self.server_account.url or "")
+                    self.settings:saveSetting("server_username", self.server_account.username or "")
+                    self.settings:saveSetting("server_password", self.server_account.password or "")
+                    self.settings:flush()
+                    UIManager:close(dialog)
+                    UIManager:nextTick(function() self:showServerAccount() end)
+                end
+                if field == "url" then
+                    value = value:match("^%s*(.-)%s*$") or ""
+                    value = value:gsub("/+$", "")
+                    if value ~= "" and not value:match("^https?://") then
+                        value = "http://" .. value
+                    end
+                    if value ~= "" and not valid_server_url(value) then
+                        show_feedback_modal(_("Invalid server URL"),
+                            _("Enter a valid server URL, for example http://192.168.1.94:8023"))
+                        return
+                    end
+                    if value ~= "" then
+                        local busy = InfoMessage:new{ text = _("Checking host…") }
+                        UIManager:show(busy)
+                        UIManager:nextTick(function()
+                            local call_ok, reachable, reach_err = pcall(function()
+                                return self:_hostReachable(value)
+                            end)
+                            UIManager:close(busy)
+                            if call_ok and reachable then
+                                finish_save()
+                                return
+                            end
+                            show_feedback_modal(_("Server unreachable"),
+                                T(_("Could not reach %1: %2\n\nCheck the server address and that the server is running."),
+                                    value, tostring(reach_err or reachable or "connection failed")))
+                        end)
+                        return
+                    end
+                end
+                finish_save()
+            end,
+        })
+        dialog = InputDialog:new{
+            title = title,
+            input = account[field] or "",
+            hint = hint,
+            input_type = input_type == "password" and nil or input_type,
+            text_type = input_type == "password" and "password" or nil,
+            buttons = { buttons },
+        }
+        show_modal(dialog)
+        dialog:onShowKeyboard()
+    end
+    local items = {
+        {
+            icon = "wifi",
+            title = T(_("Server: %1"), account.url ~= "" and account.url or _("Not set")),
+            callback = function() editAccountField("url", _("Server URL"), "https://fresh.example.com") end,
+        },
+        {
+            icon = "info",
+            title = T(_("Username: %1"), account.username ~= "" and account.username or _("Not set")),
+            callback = function() editAccountField("username", _("Username")) end,
+        },
+        {
+            icon = "info",
+            title = T(_("Password: %1"), masked(account.password)),
+            callback = function() editAccountField("password", _("Password"), nil, "password") end,
+        },
+        {
+            icon = "wifi",
+            title = _("Test connection"),
+            callback = function()
+                self:_testServerConnection(function() self:_openServerPicker() end)
+            end,
+        },
+    }
+    self.settings_widget = SettingsScreen:new{
+        items = items,
+        show_parent = self,
+        title = _("Server account"),
+        on_close = function()
+            if self.settings_widget then
+                UIManager:close(self.settings_widget)
+                self.settings_widget = nil
+            end
+            self:showSettings()
+        end,
+    }
+    UIManager:show(self.settings_widget)
+end
+
+function AlfaFeed:_testServerConnection(on_success)
+    local raw_account = self:_refreshServerAccount()
+    local missing = {}
+    if tostring(raw_account.url or ""):match("^%s*$") then
+        table.insert(missing, _("Server URL"))
+    end
+    if tostring(raw_account.username or ""):match("^%s*$") then
+        table.insert(missing, _("Username"))
+    end
+    if tostring(raw_account.password or "") == "" then
+        table.insert(missing, _("Password"))
+    end
+    if #missing > 0 then
+        show_feedback_modal(_("Server account incomplete"),
+            T(_("Missing: %1. Fill every field, then test again."), table.concat(missing, ", ")))
+        return
+    end
+    local account = self:_serverAccount()
+    if not account or not valid_server_url(account.url) then
+        show_feedback_modal(_("Invalid server URL"),
+            _("Enter a valid server URL, for example http://192.168.1.94:8023"))
+        return
+    end
+    local sync_plugin, load_err = self:loadSyncPlugin()
+    if not sync_plugin then
+        show_feedback_modal(_("AlfaFeed unavailable"),
+            T(_("AlfaFeed sync unavailable: %1"), tostring(load_err)))
+        return
+    end
+    local busy = InfoMessage:new{ text = _("Connecting…") }
+    UIManager:show(busy)
+    UIManager:nextTick(function()
+        local ok_fetch, subs, err = pcall(function()
+            return sync_plugin:_greader_subscriptions()
+        end)
+        UIManager:close(busy)
+        if not ok_fetch then
+            subs, err = nil, tostring(subs)
+        end
+        if not subs then
+            local hint = ""
+            local url = tostring(account.url or "")
+            if not tostring(err):match("^HTTP/")
+                and (url:match("^https://192%.168%.") or url:match("^https://10%.")
+                or url:match("^https://172%.1[6-9]%.") or url:match("^https://172%.2[0-9]%.")
+                or url:match("^https://172%.3[01]%."))
+                then
+                hint = " " .. _("Hint: local servers usually use http://, not https://.")
+            end
+            show_feedback_modal(_("Connection failed"),
+                T(_("Connection failed: %1"), tostring(err)) .. hint)
+            return
+        end
+        show_feedback_modal(_("Connected"),
+            _("Server is alive ✅"), on_success)
+    end)
 end
 
 function AlfaFeed:showStorage()
@@ -1455,9 +1871,13 @@ function AlfaFeed:confirmCleanCache(sync_plugin)
         },
         buttons = {
             {
-                { text = _("Cancel"), callback = function() UIManager:close(dialog) end },
-                { text = _("Clean cache"), callback = function()
+                { text = _("Cancel"), icon = "close", callback = function()
                     UIManager:close(dialog)
+                    close_modal_backdrop(dialog)
+                end },
+                { text = _("Clean cache"), icon = "refresh", callback = function()
+                    UIManager:close(dialog)
+                    close_modal_backdrop(dialog)
                     local counts = sync_plugin:clean_cache(self.news_dir)
                     UIManager:show(InfoMessage:new{
                         text = T(_("%1 cached articles, %2 queued and %3 files deleted."),
@@ -1468,6 +1888,428 @@ function AlfaFeed:confirmCleanCache(sync_plugin)
             },
         },
     }
+    show_modal(dialog)
+end
+
+local function modal_row(icon_name, label, width, on_tap, selected)
+    local row_h = Size.item.height_large
+    local dimen = Geom:new{ w = width, h = row_h }
+    local content = CenterContainer:new{
+        dimen = Geom:new{ w = width, h = row_h },
+        HorizontalGroup:new{
+            align = "center",
+            IconWidget:new{
+                icon = icon_name,
+                width = Screen:scaleBySize(48),
+                height = Screen:scaleBySize(48),
+                alpha = true,
+            },
+            HorizontalSpan:new{ width = Size.padding.default },
+            TextWidget:new{
+                text = label,
+                face = Font:getFace("cfont", 20),
+                max_width = width - Screen:scaleBySize(64),
+            },
+        },
+    }
+    if selected then
+        content = FrameContainer:new{
+            background = Blitbuffer.COLOR_LIGHT_GRAY,
+            padding = 0,
+            bordersize = 0,
+            radius = 0,
+            content,
+        }
+    end
+    local row = InputContainer:new{
+        dimen = dimen,
+        ges_events = { Tap = { GestureRange:new{ ges = "tap", range = dimen } } },
+        content,
+    }
+    row.onTap = function()
+        if on_tap then
+            on_tap()
+        end
+        return true
+    end
+    return row
+end
+
+close_modal_backdrop = function(modal_dialog)
+    local modal_stack = UIManager._window_stack or {}
+    for idx_ = #modal_stack, 1, -1 do
+        local widget = modal_stack[idx_].widget or modal_stack[idx_]
+        if widget and widget._modal_dialog == modal_dialog then
+            UIManager:close(widget)
+            return
+        end
+    end
+end
+
+show_feedback_modal = function(title, text, on_ok)
+    local ButtonDialog = require("ui/widget/buttondialog")
+    local dialog
+    dialog = ButtonDialog:new{
+        title = title,
+        title_align = "center",
+        use_info_style = false,
+        _added_widgets = {
+            TextBoxWidget:new{
+                text = text,
+                width = math.floor(math.min(Screen:getWidth(), Screen:getHeight()) * 2 / 3),
+                face = Font:getFace("infofont"),
+            },
+        },
+        buttons = {
+            {
+                { text = _("OK"), is_enter_default = true, callback = function()
+                    UIManager:close(dialog)
+                    UIManager:nextTick(function()
+                        close_modal_backdrop(dialog)
+                        UIManager:forceRePaint()
+                        UIManager:scheduleIn(0.2, function() UIManager:forceRePaint() end)
+                        if on_ok then
+                            on_ok()
+                        end
+                    end)
+                end },
+            },
+        },
+    }
+    UIManager:nextTick(function()
+        show_modal(dialog)
+        UIManager:forceRePaint()
+    end)
+end
+
+function AlfaFeed:_showAddFeedChooser(sync_plugin)
+    local dialog_stack = UIManager._window_stack or {}
+    for idx_ = #dialog_stack, 1, -1 do
+        local widget = dialog_stack[idx_].widget or dialog_stack[idx_]
+        if widget and widget._alfafeed_chooser_dialog then
+            return
+        end
+    end
+    local screen_w, screen_h = Screen:getWidth(), Screen:getHeight()
+    local dialog_w = math.floor(math.min(screen_w, screen_h) * 0.9)
+    local frame_padding = Size.padding.large
+    local frame_border = Size.border.window or 2
+    local row_w = dialog_w - 2 * frame_padding - 2 * frame_border
+    local row_h = Size.item.height_large
+    local sep_h = Screen:scaleBySize(2)
+    local dialog
+    local function close_chooser()
+        if dialog then
+            local closing = dialog
+            UIManager:close(dialog)
+            dialog = nil
+            close_modal_backdrop(closing)
+        end
+    end
+    local close_size = Screen:scaleBySize(96)
+    local close_dimen = Geom:new{ w = close_size, h = row_h }
+    local close_btn = InputContainer:new{
+        dimen = close_dimen,
+        ges_events = { Tap = { GestureRange:new{ ges = "tap", range = close_dimen } } },
+        CenterContainer:new{
+            dimen = Geom:new{ w = close_size, h = row_h },
+            IconWidget:new{
+                icon = "close",
+                width = Screen:scaleBySize(48),
+                height = Screen:scaleBySize(48),
+                alpha = true,
+            },
+        },
+    }
+    close_btn.onTap = function()
+        close_chooser()
+        return true
+    end
+    local title_w = math.max(row_w - 2 * close_size, Screen:scaleBySize(48))
+    local header = HorizontalGroup:new{
+        align = "center",
+        HorizontalSpan:new{ width = close_size },
+        CenterContainer:new{
+            dimen = Geom:new{ w = title_w, h = row_h },
+            TextWidget:new{
+                text = _("Add feed"),
+                face = Font:getFace("infofont"),
+                bold = true,
+                max_width = title_w,
+            },
+        },
+        close_btn,
+    }
+    local function option_row(icon_name, label, on_tap)
+        return modal_row(icon_name, label, row_w, function()
+            close_chooser()
+            on_tap()
+        end)
+    end
+    local function sep(color)
+        return LineWidget:new{
+            dimen = Geom:new{ w = row_w, h = sep_h },
+            background = color,
+        }
+    end
+    local frame = FrameContainer:new{
+        padding = frame_padding,
+        bordersize = frame_border,
+        radius = Size.radius.window,
+        background = Blitbuffer.COLOR_WHITE,
+        VerticalGroup:new{
+            header,
+            sep(Blitbuffer.COLOR_GRAY),
+            option_row("appbar.navigation", _("Feed URL"), function() self:openSourceEditor(sync_plugin, nil) end),
+            sep(Blitbuffer.COLOR_LIGHT_GRAY),
+            option_row("appbar.filebrowser", _("OPML file"), function() self:_pickOpmlFile(sync_plugin) end),
+            sep(Blitbuffer.COLOR_LIGHT_GRAY),
+            option_row("wifi", _("Server account"), function() self:_pickServerFeedForAdd(sync_plugin) end),
+            sep(Blitbuffer.COLOR_LIGHT_GRAY),
+            option_row("close", _("Cancel"), function() end),
+        },
+    }
+    dialog = InputContainer:new{
+        dimen = Geom:new{ x = 0, y = 0, w = screen_w, h = screen_h },
+        ges_events = {
+            TapClose = {
+                GestureRange:new{
+                    ges = "tap",
+                    range = Geom:new{ x = 0, y = 0, w = screen_w, h = screen_h },
+                },
+            },
+        },
+        CenterContainer:new{
+            dimen = Geom:new{ w = screen_w, h = screen_h },
+            frame,
+        },
+    }
+    dialog._alfafeed_chooser_dialog = true
+    dialog.onTapClose = function(_, _, ges)
+        if ges and ges.pos and frame.dimen and frame.dimen:contains(ges.pos) then
+            return true
+        end
+        close_chooser()
+        return true
+    end
+    show_modal(dialog)
+end
+
+function AlfaFeed:_openServerPicker()
+    local sync_plugin, load_err = self:loadSyncPlugin()
+    if not sync_plugin then
+        show_feedback_modal(_("AlfaFeed unavailable"),
+            T(_("AlfaFeed sync unavailable: %1"), tostring(load_err)))
+        return
+    end
+    self:_pickServerFeed(sync_plugin, nil, function()
+        self:showServerAccount()
+    end, function(feeds)
+        local added, skipped = 0, 0
+        for _, feed in ipairs(feeds) do
+            local url = (feed.html_url and feed.html_url ~= "") and feed.html_url
+                or ("account://" .. feed.id)
+            local ok = sync_plugin:add_source(feed.title, url, true, nil, {
+                transport = "account",
+                server_id = feed.id,
+                origin = "account",
+            })
+            if ok then
+                added = added + 1
+            else
+                skipped = skipped + 1
+            end
+        end
+        local text = T(_("Added %1 feeds."), added)
+        if skipped > 0 then
+            text = text .. " " .. T(_("%1 already present."), skipped)
+        end
+        show_feedback_modal(_("Feeds added"), text, function()
+            self:showFeedManager()
+        end)
+    end)
+end
+
+function AlfaFeed:_pickServerFeedForAdd(_)
+    UIManager:nextTick(function() self:showServerAccount(true) end)
+end
+
+function AlfaFeed:_pickOpmlFile(sync_plugin)
+    local FileChooser = require("ui/widget/filechooser")
+    local filemanagerutil = require("apps/filemanager/filemanagerutil")
+    local TitleBar = require("ui/widget/titlebar")
+    local chooser
+    local title_bar = TitleBar:new{
+        show_parent = self,
+        fullscreen = "true",
+        align = "center",
+        title = _("Choose OPML file"),
+        subtitle = "",
+        subtitle_truncate_left = true,
+        subtitle_fullwidth = true,
+        left_icon = "chevron.left",
+        left_icon_tap_callback = function()
+            if chooser then
+                UIManager:close(chooser)
+            end
+        end,
+        right_icon = "close",
+        right_icon_tap_callback = function()
+            if chooser then
+                UIManager:close(chooser)
+            end
+        end,
+    }
+    chooser = FileChooser:new{
+        name = "alfafeed-filechooser",
+        path = filemanagerutil.getHomeFolder(),
+        custom_title_bar = title_bar,
+        file_filter = function(filename)
+            return filename:lower():match("%.opml$") ~= nil
+        end,
+        close_callback = function()
+            if chooser then
+                UIManager:close(chooser)
+            end
+            return true
+        end,
+    }
+    function chooser:onFileSelect(item)
+        local path = item.path
+        UIManager:close(chooser)
+        self:_confirmImportOpml(sync_plugin, path)
+        return true
+    end
+    UIManager:show(chooser)
+end
+
+function AlfaFeed:_confirmImportOpml(sync_plugin, path)
+    local handle = io.open(path, "r")
+    if not handle then
+        UIManager:show(InfoMessage:new{
+            text = T(_("Could not open %1"), basename(path)),
+            timeout = 5,
+        })
+        return
+    end
+    local content = handle:read("*a")
+    handle:close()
+    local entries = sync_plugin:parse_opml(content or "")
+    local valid = {}
+    for _, entry in ipairs(entries) do
+        if entry.url and entry.url:match("^https?://%S+$") then
+            table.insert(valid, entry)
+        end
+    end
+    if #valid == 0 then
+        UIManager:show(InfoMessage:new{
+            text = _("No feeds found in this OPML file."),
+            timeout = 5,
+        })
+        return
+    end
+    local screen_w, screen_h = Screen:getWidth(), Screen:getHeight()
+    local dialog_w = math.floor(math.min(screen_w, screen_h) * 0.9)
+    local frame_padding = Size.padding.large
+    local frame_border = Size.border.window or 2
+    local row_w = dialog_w - 2 * frame_padding - 2 * frame_border
+    local row_h = Size.item.height_large
+    local sep_h = Screen:scaleBySize(2)
+    local dialog
+    local function close_dialog()
+        if dialog then
+            local closing = dialog
+            UIManager:close(dialog)
+            dialog = nil
+            close_modal_backdrop(closing)
+        end
+    end
+    local close_size = Screen:scaleBySize(96)
+    local close_dimen = Geom:new{ w = close_size, h = row_h }
+    local close_btn = InputContainer:new{
+        dimen = close_dimen,
+        ges_events = { Tap = { GestureRange:new{ ges = "tap", range = close_dimen } } },
+        CenterContainer:new{
+            dimen = Geom:new{ w = close_size, h = row_h },
+            IconWidget:new{
+                icon = "close",
+                width = Screen:scaleBySize(48),
+                height = Screen:scaleBySize(48),
+                alpha = true,
+            },
+        },
+    }
+    close_btn.onTap = function()
+        close_dialog()
+        return true
+    end
+    local title_text = T(_("Import %1 feeds from %2?"), #valid, basename(path))
+    local title_w = math.max(row_w - 2 * close_size, Screen:scaleBySize(48))
+    local header = HorizontalGroup:new{
+        align = "center",
+        HorizontalSpan:new{ width = close_size },
+        CenterContainer:new{
+            dimen = Geom:new{ w = title_w, h = row_h },
+            TextWidget:new{
+                text = title_text,
+                face = Font:getFace("infofont"),
+                bold = true,
+                max_width = title_w,
+            },
+        },
+        close_btn,
+    }
+    local frame = FrameContainer:new{
+        padding = frame_padding,
+        bordersize = frame_border,
+        radius = Size.radius.window,
+        background = Blitbuffer.COLOR_WHITE,
+        VerticalGroup:new{
+            header,
+            LineWidget:new{
+                dimen = Geom:new{ w = row_w, h = sep_h },
+                background = Blitbuffer.COLOR_GRAY,
+            },
+            modal_row("appbar.filebrowser", _("Import"), row_w, function()
+                close_dialog()
+                local added, skipped = sync_plugin:import_feeds(valid)
+                UIManager:show(InfoMessage:new{
+                    text = T(_("Imported %1 feeds, skipped %2."), added, skipped),
+                    timeout = 5,
+                })
+                self:showFeedManager()
+            end),
+            LineWidget:new{
+                dimen = Geom:new{ w = row_w, h = sep_h },
+                background = Blitbuffer.COLOR_LIGHT_GRAY,
+            },
+            modal_row("close", _("Cancel"), row_w, function()
+                close_dialog()
+            end),
+        },
+    }
+    dialog = InputContainer:new{
+        dimen = Geom:new{ x = 0, y = 0, w = screen_w, h = screen_h },
+        ges_events = {
+            TapClose = {
+                GestureRange:new{
+                    ges = "tap",
+                    range = Geom:new{ x = 0, y = 0, w = screen_w, h = screen_h },
+                },
+            },
+        },
+        CenterContainer:new{
+            dimen = Geom:new{ w = screen_w, h = screen_h },
+            frame,
+        },
+    }
+    dialog.onTapClose = function(_, _, ges)
+        if ges and ges.pos and frame.dimen and frame.dimen:contains(ges.pos) then
+            return true
+        end
+        close_dialog()
+        return true
+    end
     show_modal(dialog)
 end
 
@@ -1496,9 +2338,11 @@ function AlfaFeed:showFeedManager()
         table.insert(items, {
             kind = "folder",
             title = source.name,
-            meta = source.url .. " · " .. state,
+            meta = (source.transport == "account" and _("Server account") or source.url) .. " · " .. state,
             snippet = _("Tap to edit this source."),
             icon_path = sync_plugin:icon_path(source),
+            badge_icon = source.transport == "account" and "wifi"
+                or (source.origin == "opml" and "appbar.filebrowser" or "appbar.navigation"),
             callback = function() self:openSourceEditor(sync_plugin, source) end,
         })
     end
@@ -1512,11 +2356,12 @@ function AlfaFeed:showFeedManager()
         })
     end
     self:makeScreen(T(_("Feeds · %1"), #sync_plugin.sources), items, {
+        compact_rows = true,
         navbar_left = {
             { icon = "chevron.left", callback = function() self:showSettings() end },
         },
         navbar_right = {
-            { icon = "plus", callback = function() self:openSourceEditor(sync_plugin, nil) end },
+            { icon = "plus", callback = function() self:_showAddFeedChooser(sync_plugin) end },
             { icon = "close", id = "close", callback = function() self:closeScreen() end },
         },
     })
@@ -1528,6 +2373,7 @@ local FeedFormScreen = FocusManager:extend{
     name_text = "",
     category_text = "",
     icon_text = nil,
+    transport_text = "",
     enabled = true,
     fetch_images = true,
     on_back = nil,
@@ -1538,6 +2384,7 @@ local FeedFormScreen = FocusManager:extend{
     on_edit_url = nil,
     on_edit_name = nil,
     on_edit_category = nil,
+    on_transport = nil,
     covers_fullscreen = true,
     show_parent = nil,
     selected = { x = 1, y = 1 },
@@ -1661,6 +2508,11 @@ function FeedFormScreen:build()
             self.on_edit_category()
         end
     end)
+    self.transport_row = tapRow(rowContent(_("Fetch via"), chevronRight(self.transport_text)), function()
+        if self.on_transport then
+            self.on_transport()
+        end
+    end)
     local icon_row = CenterContainer:new{
         dimen = Geom:new{ w = inner_w, h = row_h },
         rowContent(_("Icon"), TextWidget:new{
@@ -1695,8 +2547,8 @@ function FeedFormScreen:build()
             self.on_advanced()
         end
     end)
-    self.layout = { { self.url_row }, { self.name_row }, { self.category_row }, { self.enabled_row }, { self.fetch_row }, { self.advanced_row } }
-    local rows = { self.url_row, self.name_row, self.category_row, icon_row, self.enabled_row, self.fetch_row, self.advanced_row }
+    self.layout = { { self.url_row }, { self.name_row }, { self.category_row }, { self.transport_row }, { self.enabled_row }, { self.fetch_row }, { self.advanced_row } }
+    local rows = { self.url_row, self.name_row, self.category_row, self.transport_row, icon_row, self.enabled_row, self.fetch_row, self.advanced_row }
     local rows_with_sep = {}
     for i, row in ipairs(rows) do
         if i > 1 then
@@ -1789,7 +2641,379 @@ show_modal = function(dialog)
     return dialog
 end
 
-function AlfaFeed:openSourceEditor(sync_plugin, source)
+function AlfaFeed:_pickServerFeed(sync_plugin, on_pick, on_fail, on_add)
+    local ButtonDialog = require("ui/widget/buttondialog")
+    local busy = InfoMessage:new{ text = _("Loading server feeds…") }
+    UIManager:show(busy)
+    UIManager:nextTick(function()
+        local ok_fetch, subs, err = pcall(function()
+            return sync_plugin:_greader_subscriptions()
+        end)
+        if not ok_fetch then
+            subs, err = nil, tostring(subs)
+        end
+        UIManager:close(busy)
+        if not subs then
+            show_feedback_modal(_("Could not load server feeds"),
+                T(_("Could not load server feeds: %1\n\nCheck the server account with Test connection."),
+                    tostring(err)), on_fail)
+            return
+        end
+    if #subs == 0 then
+        show_feedback_modal(_("No feeds on the server"),
+            _("No feeds on the server. Add feeds in your server account first."))
+        return
+    end
+    local query = ""
+    local selected = {}
+    local page = 1
+    local page_size = 5
+    local screen_w, screen_h = Screen:getWidth(), Screen:getHeight()
+    local dialog_w = math.floor(math.min(screen_w, screen_h) * 0.9)
+    local frame_padding = Size.padding.large
+    local frame_border = Size.border.window or 2
+    local row_w = dialog_w - 2 * frame_padding - 2 * frame_border
+    local row_h = Size.item.height_large
+    local sep_h = Screen:scaleBySize(2)
+    local picker
+    local frame_content
+    local rebuild_body
+
+    local function filtered_subs()
+        local out = {}
+        local needle = query:lower()
+        for _, sub in ipairs(subs) do
+            if needle == "" or sub.title:lower():find(needle, 1, true) then
+                table.insert(out, sub)
+            end
+        end
+        return out
+    end
+
+    local function close_picker()
+        if picker then
+            local closing = picker
+            UIManager:close(picker)
+            picker = nil
+            close_modal_backdrop(closing)
+        end
+    end
+
+    local function open_search()
+        local input_dialog
+        input_dialog = InputDialog:new{
+            title = _("Search feeds"),
+            input = query,
+            buttons = {
+                {
+                    {
+                        text = _("Cancel"),
+                        id = "close",
+                        callback = function()
+                            UIManager:close(input_dialog)
+                            close_modal_backdrop(input_dialog)
+                        end,
+                    },
+                    {
+                        text = _("Search"),
+                        is_enter_default = true,
+                        callback = function()
+                            query = input_dialog:getInputText() or ""
+                            page = 1
+                            UIManager:close(input_dialog)
+                            close_modal_backdrop(input_dialog)
+                            rebuild_body()
+                        end,
+                    },
+                },
+            },
+        }
+        show_modal(input_dialog)
+        input_dialog:onShowKeyboard()
+    end
+
+    rebuild_body = function()
+        local all = filtered_subs()
+        local total_pages = math.max(1, math.ceil(#all / page_size))
+        if page > total_pages then
+            page = total_pages
+        end
+        local first = (page - 1) * page_size + 1
+        local last = math.min(#all, page * page_size)
+        local children = {}
+        local search_label = query ~= "" and query or _("Search…")
+        local search_dimen = Geom:new{ w = row_w, h = row_h }
+        local search_row = InputContainer:new{
+            dimen = search_dimen,
+            ges_events = { Tap = { GestureRange:new{ ges = "tap", range = search_dimen } } },
+            LeftContainer:new{
+                dimen = Geom:new{ w = row_w, h = row_h },
+                HorizontalGroup:new{
+                    HorizontalSpan:new{ width = Size.padding.large },
+                    IconWidget:new{
+                        icon = "appbar.search",
+                        width = Screen:scaleBySize(48),
+                        height = Screen:scaleBySize(48),
+                        alpha = true,
+                    },
+                    HorizontalSpan:new{ width = Size.padding.default },
+                    TextWidget:new{
+                        text = search_label,
+                        face = Font:getFace("cfont", 20),
+                        max_width = row_w - Screen:scaleBySize(120),
+                    },
+                },
+            },
+        }
+        search_row.onTap = function()
+            open_search()
+            return true
+        end
+        table.insert(children, search_row)
+        table.insert(children, LineWidget:new{
+            dimen = Geom:new{ w = row_w, h = sep_h },
+            background = Blitbuffer.COLOR_GRAY,
+        })
+        if #all == 0 then
+            table.insert(children, modal_row("appbar.search", _("No results"), row_w, function() end))
+        else
+            for idx_ = first, last do
+                local sub = all[idx_]
+                table.insert(children, modal_row("book.opened", sub.title, row_w, function()
+                    if on_add then
+                        if selected[sub.id] then
+                            selected[sub.id] = nil
+                        else
+                            selected[sub.id] = true
+                        end
+                        rebuild_body()
+                    else
+                        close_picker()
+                        on_pick(sub)
+                    end
+                end, on_add ~= nil and selected[sub.id] or nil))
+                if idx_ < last then
+                    table.insert(children, LineWidget:new{
+                        dimen = Geom:new{ w = row_w, h = sep_h },
+                        background = Blitbuffer.COLOR_LIGHT_GRAY,
+                    })
+                end
+            end
+        end
+        local slots_filled = #all == 0 and 1 or (last - first + 1)
+        for _ = slots_filled + 1, page_size do
+            table.insert(children, LineWidget:new{
+                dimen = Geom:new{ w = row_w, h = sep_h },
+                background = Blitbuffer.COLOR_LIGHT_GRAY,
+            })
+            table.insert(children, InputContainer:new{
+                dimen = Geom:new{ w = row_w, h = row_h },
+            })
+        end
+        table.insert(children, LineWidget:new{
+            dimen = Geom:new{ w = row_w, h = sep_h },
+            background = Blitbuffer.COLOR_GRAY,
+        })
+        if on_add then
+            local sel_count = 0
+            for _ in pairs(selected) do
+                sel_count = sel_count + 1
+            end
+            local action_label = sel_count == 0 and _("Add all") or T(_("Add (%1) feeds"), sel_count)
+            table.insert(children, modal_row("plus", action_label, row_w, function()
+                local chosen = {}
+                if sel_count == 0 then
+                    chosen = filtered_subs()
+                else
+                    for _, sub in ipairs(subs) do
+                        if selected[sub.id] then
+                            table.insert(chosen, sub)
+                        end
+                    end
+                end
+                close_picker()
+                on_add(chosen)
+            end))
+        end
+        do
+            table.insert(children, LineWidget:new{
+                dimen = Geom:new{ w = row_w, h = sep_h },
+                background = Blitbuffer.COLOR_GRAY,
+            })
+            local function footer_button(label, icon_name, enabled, on_tap)
+                local btn_w = Screen:scaleBySize(120)
+                local btn_dimen = Geom:new{ w = btn_w, h = row_h }
+                local btn = InputContainer:new{
+                    dimen = btn_dimen,
+                    ges_events = {
+                        Tap = {
+                            GestureRange:new{ ges = "tap", range = btn_dimen },
+                        },
+                    },
+                    CenterContainer:new{
+                        dimen = Geom:new{ w = btn_w, h = row_h },
+                        HorizontalGroup:new{
+                            align = "center",
+                            IconWidget:new{
+                                icon = icon_name,
+                                width = Screen:scaleBySize(40),
+                                height = Screen:scaleBySize(40),
+                                alpha = true,
+                            },
+                            HorizontalSpan:new{ width = Size.padding.small },
+                            TextWidget:new{ text = label, face = Font:getFace("cfont", 20) },
+                        },
+                    },
+                }
+                btn.onTap = function()
+                    if enabled then
+                        on_tap()
+                    end
+                    return true
+                end
+                return btn
+            end
+            local side_w = Screen:scaleBySize(120)
+            local indicator_w = math.max(row_w - 2 * side_w, Screen:scaleBySize(80))
+            table.insert(children, HorizontalGroup:new{
+                align = "center",
+                LeftContainer:new{
+                    dimen = Geom:new{ w = side_w, h = row_h },
+                    footer_button(_("Prev"), "chevron.left", page > 1, function()
+                        page = page - 1
+                        rebuild_body()
+                    end),
+                },
+                CenterContainer:new{
+                    dimen = Geom:new{ w = indicator_w, h = row_h },
+                    TextWidget:new{ text = page .. " / " .. total_pages, face = Font:getFace("cfont", 20) },
+                },
+                RightContainer:new{
+                    dimen = Geom:new{ w = side_w, h = row_h },
+                    footer_button(_("Next"), "chevron.right", page < total_pages, function()
+                        page = page + 1
+                        rebuild_body()
+                    end),
+                },
+            })
+        end
+        frame_content[3] = VerticalGroup:new(children)
+        if frame_content.resetLayout then
+            frame_content:resetLayout()
+        end
+        UIManager:setDirty(picker, function() return "full", picker.dimen end)
+    end
+
+    local picker_back_w = Screen:scaleBySize(128)
+    local picker_close_size = Screen:scaleBySize(96)
+    local picker_back_dimen = Geom:new{ w = picker_back_w, h = row_h }
+    local picker_back = InputContainer:new{
+        dimen = picker_back_dimen,
+        ges_events = {
+            Tap = {
+                GestureRange:new{ ges = "tap", range = picker_back_dimen },
+            },
+        },
+        CenterContainer:new{
+            dimen = Geom:new{ w = picker_back_w, h = row_h },
+            HorizontalGroup:new{
+                align = "center",
+                IconWidget:new{
+                    icon = "chevron.left",
+                    width = Screen:scaleBySize(48),
+                    height = Screen:scaleBySize(48),
+                    alpha = true,
+                },
+                HorizontalSpan:new{ width = Size.padding.small },
+                TextWidget:new{ text = _("Back"), face = Font:getFace("cfont", 20) },
+            },
+        },
+    }
+    picker_back.onTap = function()
+        close_picker()
+        return true
+    end
+    local picker_close_dimen = Geom:new{ w = picker_close_size, h = row_h }
+    local picker_close = InputContainer:new{
+        dimen = picker_close_dimen,
+        ges_events = {
+            Tap = {
+                GestureRange:new{ ges = "tap", range = picker_close_dimen },
+            },
+        },
+        CenterContainer:new{
+            dimen = Geom:new{ w = picker_close_size, h = row_h },
+            IconWidget:new{
+                icon = "close",
+                width = Screen:scaleBySize(48),
+                height = Screen:scaleBySize(48),
+                alpha = true,
+            },
+        },
+    }
+    picker_close.onTap = function()
+        close_picker()
+        return true
+    end
+    local picker_title_w = math.max(row_w - picker_back_w - picker_close_size, Screen:scaleBySize(48))
+    local picker_header = HorizontalGroup:new{
+        align = "center",
+        picker_back,
+        CenterContainer:new{
+            dimen = Geom:new{ w = picker_title_w, h = row_h },
+            TextWidget:new{
+                text = _("Server feeds"),
+                face = Font:getFace("infofont"),
+                bold = true,
+                max_width = picker_title_w,
+            },
+        },
+        picker_close,
+    }
+    frame_content = VerticalGroup:new{
+        picker_header,
+        LineWidget:new{
+            dimen = Geom:new{ w = row_w, h = sep_h },
+            background = Blitbuffer.COLOR_GRAY,
+        },
+        VerticalGroup:new{},
+    }
+    local picker_frame = FrameContainer:new{
+        padding = frame_padding,
+        bordersize = frame_border,
+        radius = Size.radius.window,
+        background = Blitbuffer.COLOR_WHITE,
+        frame_content,
+    }
+    picker = InputContainer:new{
+        dimen = Geom:new{ x = 0, y = 0, w = screen_w, h = screen_h },
+        ges_events = {
+            TapClose = {
+                GestureRange:new{
+                    ges = "tap",
+                    range = Geom:new{ x = 0, y = 0, w = screen_w, h = screen_h },
+                },
+            },
+        },
+        CenterContainer:new{
+            dimen = Geom:new{ w = screen_w, h = screen_h },
+            picker_frame,
+        },
+    }
+    picker._alfafeed_picker_dialog = true
+    picker.onTapClose = function(_, _, ges)
+        if ges and ges.pos and picker_frame.dimen and picker_frame.dimen:contains(ges.pos) then
+            return true
+        end
+        close_picker()
+        return true
+    end
+    show_modal(picker)
+    rebuild_body()
+    end)
+end
+
+function AlfaFeed:openSourceEditor(sync_plugin, source, preset)
     local ButtonDialog = require("ui/widget/buttondialog")
     local is_new = source == nil
     local source_url = source and (source.opml_url or source.url) or nil
@@ -1810,6 +3034,23 @@ function AlfaFeed:openSourceEditor(sync_plugin, source)
         self:loadCategoryMap()
     end
     local category = self:categoryForSource(edited_name) or ""
+    local transport = adv.transport or "direct"
+    local server_id = adv.server_id or ""
+    local origin = adv.origin or "url"
+    if type(preset) == "table" then
+        transport = preset.transport or transport
+        server_id = preset.server_id or server_id
+        if transport == "account" then
+            origin = "account"
+        end
+        if preset.url and preset.url ~= "" then
+            edited_url = preset.url
+        end
+        if preset.name and preset.name ~= "" then
+            edited_name = preset.name
+            name_baseline = preset.name
+        end
+    end
     local icon_filename = source and source.icon or ""
     local dialog
     local form
@@ -1833,6 +3074,7 @@ function AlfaFeed:openSourceEditor(sync_plugin, source)
         form.name_text = edited_name
         form.category_text = category
         form.icon_text = icon_filename ~= "" and icon_filename or nil
+        form.transport_text = transport == "account" and _("Server account") or _("Direct")
         form.enabled = enabled
         form.fetch_images = fetch_images
         form:build()
@@ -1884,6 +3126,7 @@ function AlfaFeed:openSourceEditor(sync_plugin, source)
     showAdvanced = function()
         dialog = ButtonDialog:new{
             title = _("Advanced"),
+            title_align = "center",
             buttons = {
                 { toggleRow(_("Show title"), adv.show_title, function(v) adv.show_title = v end, showAdvanced) },
                 { toggleRow(_("Show author"), adv.show_author, function(v) adv.show_author = v end, showAdvanced) },
@@ -1927,6 +3170,7 @@ function AlfaFeed:openSourceEditor(sync_plugin, source)
     showAdvancedMore = function()
         dialog = ButtonDialog:new{
             title = _("Advanced"),
+            title_align = "center",
             buttons = {
                 {
                     { text = T(_("Timeout: %1 s"), adv.fetch_timeout), callback = function()
@@ -1970,15 +3214,13 @@ function AlfaFeed:openSourceEditor(sync_plugin, source)
     local persisted_url = source_url
     persist = function()
         harvest()
-        if edited_url == "" then
-            return false
-        end
         local name_touched = edited_name ~= name_baseline
         local function fail(text)
-            UIManager:show(InfoMessage:new{
-                text = text,
-                timeout = 5,
-            })
+            show_feedback_modal(_("Could not save source"), text)
+        end
+        if edited_url == "" then
+            fail(_("Feed URL is required."))
+            return false
         end
         local placeholder_name = edited_name ~= "" and edited_name or "x"
         local valid_name, valid_url = sync_plugin:validate_source_edit(placeholder_name, edited_url)
@@ -1993,7 +3235,7 @@ function AlfaFeed:openSourceEditor(sync_plugin, source)
         local url_changed = not creating and valid_url ~= persisted_url
         edited_url = valid_url
         local probed_icon_url = nil
-        if creating or url_changed then
+        if (creating or url_changed) and transport ~= "account" then
             local probe_ok, probe = pcall(function()
                 return sync_plugin:probe_feed(valid_url)
             end)
@@ -2046,6 +3288,9 @@ function AlfaFeed:openSourceEditor(sync_plugin, source)
             keywords_whitelist = adv.keywords_whitelist,
             tags = adv.tags,
             icon = icon_filename or "",
+            transport = transport,
+            server_id = server_id,
+            origin = origin,
         }
         local ok, err
         if persisted_url then
@@ -2110,17 +3355,49 @@ function AlfaFeed:openSourceEditor(sync_plugin, source)
         show_modal(dialog)
         dialog:onShowKeyboard()
     end
+    local function onTransport()
+        if transport == "account" then
+            transport = "direct"
+            server_id = ""
+            origin = "url"
+            persist()
+            refreshForm()
+            return
+        end
+        if not self:_serverAccount() then
+            UIManager:show(InfoMessage:new{
+                text = _("Configure a server account first: Feeds (+), Server account."),
+                timeout = 5,
+            })
+            return
+        end
+        self:_pickServerFeed(sync_plugin, function(feed)
+            transport = "account"
+            server_id = feed.id
+            origin = "account"
+            if feed.html_url and feed.html_url ~= "" then
+                edited_url = feed.html_url
+            elseif edited_url == "" then
+                edited_url = "account://" .. feed.id
+            end
+            edited_name = feed.title
+            name_baseline = feed.title
+            persist()
+            refreshForm()
+        end)
+    end
     form = FeedFormScreen:new{
         title = is_new and _("Add feed") or _("Edit feed"),
         url_text = edited_url,
         name_text = edited_name,
         category_text = category,
         icon_text = icon_filename ~= "" and icon_filename or nil,
+        transport_text = transport == "account" and _("Server account") or _("Direct"),
         enabled = enabled,
         fetch_images = fetch_images,
         show_parent = self,
         on_back = function() self:showFeedManager() end,
-        on_close = function() self:closeScreen() end,
+        on_close = function() self:showFeedManager() end,
         on_edit_url = function() editField("url") end,
         on_edit_name = function() editField("name") end,
         on_edit_category = function() editField("category") end,
@@ -2132,6 +3409,7 @@ function AlfaFeed:openSourceEditor(sync_plugin, source)
             end
             persist()
         end,
+        on_transport = function() onTransport() end,
         on_toggle_fetch_images = function()
             fetch_images = not fetch_images
             if form.fetch_switch then
@@ -2142,6 +3420,9 @@ function AlfaFeed:openSourceEditor(sync_plugin, source)
         end,
         on_advanced = function() showAdvanced() end,
     }
+    if preset and is_new then
+        persist()
+    end
     self:closeScreen()
     self.screen_widget = form
     UIManager:show(form)
@@ -2210,16 +3491,6 @@ function AlfaFeed:openViewFilterDialog()
     local scroll_container
     local saved_scroll_y = 0
     local rebuild_scroll
-    local function close_modal_backdrop(modal_dialog)
-        local modal_stack = UIManager._window_stack or {}
-        for idx_ = #modal_stack, 1, -1 do
-            local widget = modal_stack[idx_].widget or modal_stack[idx_]
-            if widget and widget._modal_dialog == modal_dialog then
-                UIManager:close(widget)
-                return
-            end
-        end
-    end
     local function close_filter_dialog()
         if dialog then
             UIManager:close(dialog)
@@ -2238,7 +3509,7 @@ function AlfaFeed:openViewFilterDialog()
     local screen_w, screen_h = Screen:getWidth(), Screen:getHeight()
     local dialog_w = math.floor(math.min(screen_w, screen_h) * 0.9)
     local frame_padding = Size.padding.large
-    local frame_border = Size.border.window or 2
+    local frame_border = Size.border.window or 2 or 2
     local row_w = dialog_w - 2 * frame_padding - 2 * frame_border
     local row_h = Size.item.height_large
     local sub_indent = icon_size + Size.padding.default
@@ -2826,6 +4097,7 @@ function AlfaFeed:showEndOfArticleDialog(current, prev_path, next_path)
     dialog = ButtonDialog:new{
         name = "zen_end_book",
         title = T(_("End of article\n%1"), BD.filename(basename(current))),
+        title_align = "center",
         buttons = {
             {
                 {
@@ -2873,6 +4145,17 @@ end
 
 function AlfaFeed:openArticle(path)
     if not path then return end
+    self:_markArticleOpened(path)
+    local sync_plugin = self:loadSyncPlugin()
+    if sync_plugin then
+        sync_plugin:queue_read_mark_for_path(path, self.news_dir)
+        UIManager:nextTick(function()
+            local flusher = self:loadSyncPlugin()
+            if flusher then
+                flusher:_flush_read_marks()
+            end
+        end)
+    end
     self:closeScreen()
     local ReaderUI = require("apps/reader/readerui")
     ReaderUI:showReader(path)
@@ -2893,15 +4176,31 @@ function AlfaFeed:showArticleActions(path, title)
     local dialog
     dialog = ButtonDialog:new{
         title = title or basename(path),
+        title_align = "center",
         buttons = {
             {
-                { text = _("Open"), callback = function() UIManager:close(dialog); self:openArticle(path) end },
-                { text = _("Delete"), callback = function() UIManager:close(dialog); self:confirmDelete(path) end },
+                { text = _("Open"), icon = "book.opened", callback = function()
+                    UIManager:close(dialog)
+                    close_modal_backdrop(dialog)
+                    self:openArticle(path)
+                end },
+                { text = _("Delete"), icon = "cancel", callback = function()
+                    UIManager:close(dialog)
+                    close_modal_backdrop(dialog)
+                    self:confirmDelete(path)
+                end },
             },
             {
-                { text = _("Show in file manager"), callback = function() UIManager:close(dialog); self:openFolderInFM(dirname(path) .. "/") end },
+                { text = _("Show in file manager"), icon = "appbar.filebrowser", callback = function()
+                    UIManager:close(dialog)
+                    close_modal_backdrop(dialog)
+                    self:openFolderInFM(dirname(path) .. "/")
+                end },
             },
-            { { text = _("Cancel"), callback = function() UIManager:close(dialog) end } },
+            { { text = _("Cancel"), icon = "close", callback = function()
+                UIManager:close(dialog)
+                close_modal_backdrop(dialog)
+            end } },
         },
     }
     show_modal(dialog)

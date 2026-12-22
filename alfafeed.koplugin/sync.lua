@@ -31,9 +31,14 @@ local AlfaFeedSync = WidgetContainer:extend({
 })
 
 local MAX_PER_FEED = 20
+local GREADER_PAGE_SIZE = 50
+local GREADER_MAX_PAGES = 20
 
 local SOURCE_DEFAULTS = {
     source_type = "url",
+    transport = "direct",
+    server_id = "",
+    origin = "url",
     content_mode = "summary",
     date_preference = "published",
     fetch_timeout = 30,
@@ -182,6 +187,7 @@ function AlfaFeedSync:init()
     self.cache = {}
     self.cache_keys = {}
     self.offline_queue = {}
+    self.read_marks_pending = {}
     self.source_overrides = {}
     self:load_cache()
     self:load_source_overrides()
@@ -220,6 +226,7 @@ function AlfaFeedSync:save_cache()
     local settings = LuaSettings:open(path)
     settings:saveSetting("articles", self.cache)
     settings:saveSetting("offline_queue", self.offline_queue)
+    settings:saveSetting("read_marks_pending", self.read_marks_pending or {})
     settings:saveSetting("digest_count", self.digest_count)
     settings:flush()
     return true
@@ -246,6 +253,10 @@ function AlfaFeedSync:load_cache()
     local queue = settings:readSetting("offline_queue")
     if type(queue) == "table" then
         self.offline_queue = queue
+    end
+    local marks = settings:readSetting("read_marks_pending")
+    if type(marks) == "table" then
+        self.read_marks_pending = marks
     end
     local digest_count = settings:readSetting("digest_count")
     if type(digest_count) == "number" and digest_count > 0 then
@@ -325,13 +336,11 @@ function AlfaFeedSync:load_opml_sources()
             opml_url = feed.url,
             enabled = override.enabled ~= false,
             fetch_images = override.fetch_images ~= false,
+            origin = "opml",
         }
         applySourceOptions(source, override)
         source.fetch = function()
-            return self:fetch_feed(source.url, source.name, {
-                date_preference = source.date_preference,
-                fetch_timeout = source.fetch_timeout,
-            })
+            return self:_fetch_by_transport(source)
         end
         self:addSource(source)
     end
@@ -355,10 +364,7 @@ function AlfaFeedSync:load_opml_sources()
             }
             applySourceOptions(source, override)
             source.fetch = function()
-                return self:fetch_feed(source.url, source.name, {
-                    date_preference = source.date_preference,
-                    fetch_timeout = source.fetch_timeout,
-                })
+                return self:_fetch_by_transport(source)
             end
             self:addSource(source)
             added = added + 1
@@ -377,7 +383,7 @@ function AlfaFeedSync:validate_source_edit(name, url)
     if trimmed_name == "" then
         return nil, "name is empty"
     end
-    if not trimmed_url:match("^https?://%S+$") then
+    if not trimmed_url:match("^https?://%S+$") and not trimmed_url:match("^account://%S+$") then
         return nil, "invalid URL"
     end
     return trimmed_name, trimmed_url
@@ -439,14 +445,24 @@ function AlfaFeedSync:add_source(name, url, enabled, fetch_images, opts)
     }
     applySourceOptions(source, record)
     source.fetch = function()
-        return self:fetch_feed(source.url, source.name, {
-            date_preference = source.date_preference,
-            fetch_timeout = source.fetch_timeout,
-        })
+        return self:_fetch_by_transport(source)
     end
     self:addSource(source)
     self:save_source_overrides()
     return true
+end
+
+function AlfaFeedSync:import_feeds(entries)
+    local added, skipped = 0, 0
+    for _, entry in ipairs(entries or {}) do
+        local ok = self:add_source(entry.name, entry.url, true, true, { origin = "opml" })
+        if ok then
+            added = added + 1
+        else
+            skipped = skipped + 1
+        end
+    end
+    return added, skipped
 end
 
 local function image_ext_for(bytes)
@@ -668,7 +684,7 @@ function AlfaFeedSync:fetch_kept_images(articles, progress_cb)
     return totals
 end
 
-function AlfaFeedSync:fetch_raw(url, timeout_s)
+function AlfaFeedSync:fetch_raw(url, timeout_s, opts)
     local _ = self
     local ltn12 = runtime_require("ltn12")
     local socketutil = runtime_require("socketutil")
@@ -699,7 +715,19 @@ function AlfaFeedSync:fetch_raw(url, timeout_s)
             socketutil:set_timeout(socketutil.LARGE_BLOCK_TIMEOUT, socketutil.LARGE_TOTAL_TIMEOUT)
         end
     end
-    local ok, code, _, status = client.request({ url = url, sink = ltn12.sink.table(sink) })
+    local request = { url = url, sink = ltn12.sink.table(sink) }
+    if type(opts) == "table" then
+        if opts.method then
+            request.method = opts.method
+        end
+        if opts.headers then
+            request.headers = opts.headers
+        end
+        if opts.body then
+            request.source = ltn12.source.string(opts.body)
+        end
+    end
+    local ok, code, _, status = client.request(request)
     if socketutil then
         socketutil:reset_timeout()
     end
@@ -707,6 +735,358 @@ function AlfaFeedSync:fetch_raw(url, timeout_s)
         return nil, tostring(status or code or "request failed")
     end
     return table.concat(sink)
+end
+
+local function greader_url_encode(value)
+    return (tostring(value):gsub(".", function(char)
+        if char:match("[%w_%.%-%~]") then
+            return char
+        end
+        return string.format("%%%02X", char:byte())
+    end))
+end
+
+local function greader_alternate_base(base)
+    if base:sub(1, 8) == "https://" then
+        return "http://" .. base:sub(9)
+    end
+    if base:sub(1, 7) == "http://" then
+        return "https://" .. base:sub(8)
+    end
+    return nil
+end
+
+local function greader_transport_err(err)
+    return type(err) == "string" and err:sub(1, 5) ~= "HTTP/"
+end
+
+function AlfaFeedSync:_greader_account()
+    local account = self.server_account
+    if type(account) ~= "table" then
+        return nil
+    end
+    local base = self._greader_working_base or tostring(account.url or ""):gsub("/+$", "")
+    if base ~= "" and not base:match("^https?://") then
+        base = "http://" .. base
+    end
+    local username = tostring(account.username or "")
+    local password = tostring(account.password or "")
+    if base == "" or username == "" or password == "" then
+        return nil
+    end
+    return { base = base, username = username, password = password }
+end
+
+function AlfaFeedSync:_greader_decode(body)
+    local _ = self
+    local json = runtime_require("json")
+    if not json or not json.decode then
+        return nil
+    end
+    local ok, decoded = pcall(json.decode, body)
+    if not ok or type(decoded) ~= "table" then
+        return nil
+    end
+    return decoded
+end
+
+function AlfaFeedSync:_greader_auth()
+    if self._greader_auth_token then
+        return self._greader_auth_token
+    end
+    local account = self:_greader_account()
+    if not account then
+        return nil, "server account not configured"
+    end
+    local body = "Email=" .. greader_url_encode(account.username)
+        .. "&Passwd=" .. greader_url_encode(account.password)
+    local candidates = { account.base }
+    local alternate = greader_alternate_base(account.base)
+    if alternate and alternate ~= account.base then
+        table.insert(candidates, alternate)
+    end
+    local last_err = nil
+    for _, candidate in ipairs(candidates) do
+        local url = candidate .. "/api/greader.php/accounts/ClientLogin?output=json"
+        local resp, err = self:fetch_raw(url, 30, {
+            method = "POST",
+            headers = {
+                ["Content-Type"] = "application/x-www-form-urlencoded",
+                ["Content-Length"] = tostring(#body),
+            },
+            body = body,
+        })
+        if not resp then
+            if not greader_transport_err(err) then
+                return nil, err
+            end
+            last_err = err
+        else
+            local decoded = self:_greader_decode(resp)
+            local token = decoded and decoded.Auth
+            if not token or token == "" then
+                token = resp:match("Auth=([^%s]+)") or resp:match('"Auth"%s*:%s*"([^"]+)"')
+            end
+            if not token or token == "" then
+                return nil, "authentication failed"
+            end
+            self._greader_working_base = candidate
+            self._greader_auth_token = token
+            return token
+        end
+    end
+    return nil, last_err
+end
+
+function AlfaFeedSync:_greader_request_raw(method, path, params, body)
+    local account = self:_greader_account()
+    if not account then
+        return nil, "server account not configured"
+    end
+    local token, err = self:_greader_auth()
+    if not token then
+        return nil, err
+    end
+    account = self:_greader_account() or account
+    local function attempt(auth_token)
+        local headers = { Authorization = "GoogleLogin auth=" .. auth_token }
+        if body then
+            headers["Content-Type"] = "application/x-www-form-urlencoded"
+            headers["Content-Length"] = tostring(#body)
+        end
+        local query = ""
+        if type(params) == "table" then
+            local parts = {}
+            for key, value in pairs(params) do
+                table.insert(parts, greader_url_encode(key) .. "=" .. greader_url_encode(value))
+            end
+            if #parts > 0 then
+                table.sort(parts)
+                query = "?" .. table.concat(parts, "&")
+            end
+        end
+        local url = account.base .. "/api/greader.php/" .. path .. query
+        return self:fetch_raw(url, 30, { method = method, headers = headers, body = body })
+    end
+    local resp, req_err = attempt(token)
+    if not resp and self._greader_auth_token then
+        self._greader_auth_token = nil
+        if greader_transport_err(req_err) then
+            self._greader_working_base = nil
+            account = self:_greader_account() or account
+        end
+        local fresh = self:_greader_auth()
+        if fresh then
+            account = self:_greader_account() or account
+            resp, req_err = attempt(fresh)
+        end
+    end
+    return resp, req_err
+end
+
+function AlfaFeedSync:_greader_request(path, params)
+    local body, err = self:_greader_request_raw("GET", path, params, nil)
+    if not body then
+        return nil, err
+    end
+    local decoded = self:_greader_decode(body)
+    if not decoded then
+        return nil, "invalid server response"
+    end
+    return decoded
+end
+
+function AlfaFeedSync:_greader_post(path, body)
+    return self:_greader_request_raw("POST", path, nil, body)
+end
+
+function AlfaFeedSync:_greader_token()
+    local body, err = self:_greader_request_raw("GET", "reader/api/0/token", nil, nil)
+    if not body then
+        return nil, err
+    end
+    local token = body:match("^%s*(.-)%s*$")
+    if not token or token == "" then
+        return nil, "token request failed"
+    end
+    return token
+end
+
+function AlfaFeedSync:_greader_parse_subscriptions(decoded)
+    local _ = self
+    local out = {}
+    if type(decoded) ~= "table" or type(decoded.subscriptions) ~= "table" then
+        return out
+    end
+    for _, sub in ipairs(decoded.subscriptions) do
+        if type(sub) == "table" and type(sub.id) == "string" and sub.id ~= "" then
+            local categories = {}
+            if type(sub.categories) == "table" then
+                for _, cat in ipairs(sub.categories) do
+                    if type(cat) == "table" and cat.label then
+                        table.insert(categories, cat.label)
+                    end
+                end
+            end
+            table.insert(out, {
+                id = sub.id,
+                title = sub.title or sub.id,
+                html_url = sub.htmlUrl or "",
+                categories = categories,
+            })
+        end
+    end
+    return out
+end
+
+function AlfaFeedSync:_greader_subscriptions()
+    local decoded, err = self:_greader_request("reader/api/0/subscription/list", { output = "json" })
+    if not decoded then
+        return nil, err
+    end
+    return self:_greader_parse_subscriptions(decoded)
+end
+
+function AlfaFeedSync:_greader_parse_stream_items(decoded, source_name)
+    local _ = self
+    local out = {}
+    if type(decoded) ~= "table" or type(decoded.items) ~= "table" then
+        return out
+    end
+    for _, item in ipairs(decoded.items) do
+        if type(item) == "table" and item.id then
+            local url = nil
+            for _, field in ipairs({ "canonical", "alternate" }) do
+                local links = item[field]
+                if type(links) == "table" and type(links[1]) == "table" and links[1].href then
+                    url = links[1].href
+                    break
+                end
+            end
+            if url and url ~= "" then
+                local published = tonumber(item.published) or tonumber(item.updated)
+                local summary = type(item.summary) == "table" and item.summary.content or nil
+                local content = type(item.content) == "table" and item.content.content or summary
+                table.insert(out, {
+                    title = item.title or "Untitled",
+                    url = url,
+                    author = item.author,
+                    published_at = published and published > 0
+                        and os.date("!%a, %d %b %Y %H:%M:%S GMT", published) or nil,
+                    summary = summary,
+                    content_html = content,
+                    source = source_name,
+                    server_id = item.id,
+                })
+            end
+        end
+    end
+    return out
+end
+
+function AlfaFeedSync:_fetch_account_source(source)
+    if not self:_greader_account() then
+        return {}, "server account not configured"
+    end
+    local stream_id = source.server_id or ""
+    if stream_id == "" then
+        stream_id = "feed/" .. (source.url or "")
+    end
+    local articles = {}
+    local continuation = nil
+    for _ = 1, GREADER_MAX_PAGES do
+        local params = {
+            n = tostring(GREADER_PAGE_SIZE),
+            r = "d",
+            xt = "user/-/state/com.google/read",
+            output = "json",
+        }
+        if continuation then
+            params.c = continuation
+        end
+        local decoded, err = self:_greader_request(
+            "reader/api/0/stream/contents/" .. greader_url_encode(stream_id), params)
+        if not decoded then
+            return {}, err or "stream request failed"
+        end
+        for _, article in ipairs(self:_greader_parse_stream_items(decoded, source.name)) do
+            table.insert(articles, article)
+        end
+        continuation = decoded.continuation
+        if not continuation or continuation == "" then
+            break
+        end
+    end
+    while #articles > self.max_per_feed do
+        table.remove(articles)
+    end
+    return articles
+end
+
+function AlfaFeedSync:_fetch_by_transport(source)
+    if source.transport == "account" then
+        return self:_fetch_account_source(source)
+    end
+    return self:fetch_feed(source.url, source.name, {
+        date_preference = source.date_preference,
+        fetch_timeout = source.fetch_timeout,
+    })
+end
+
+function AlfaFeedSync:queue_read_mark(server_id)
+    if type(server_id) ~= "string" or server_id == "" then
+        return false
+    end
+    if not self.read_marks_pending then
+        self.read_marks_pending = {}
+    end
+    if self.read_marks_pending[server_id] then
+        return false
+    end
+    self.read_marks_pending[server_id] = true
+    self:save_cache()
+    return true
+end
+
+function AlfaFeedSync:queue_read_mark_for_path(path, export_dir)
+    if not path then
+        return false
+    end
+    for _, article in ipairs(self.cache or {}) do
+        if article.server_id and self:epub_path(article, export_dir) == path then
+            return self:queue_read_mark(article.server_id)
+        end
+    end
+    return false
+end
+
+function AlfaFeedSync:_flush_read_marks()
+    local pending = self.read_marks_pending or {}
+    local ids = {}
+    for server_id in pairs(pending) do
+        table.insert(ids, server_id)
+    end
+    if #ids == 0 then
+        return 0
+    end
+    table.sort(ids)
+    local token, err = self:_greader_token()
+    if not token then
+        return nil, err or "token request failed"
+    end
+    local parts = {}
+    for _, server_id in ipairs(ids) do
+        table.insert(parts, "i=" .. greader_url_encode(server_id))
+    end
+    table.insert(parts, "a=" .. greader_url_encode("user/-/state/com.google/read"))
+    table.insert(parts, "T=" .. greader_url_encode(token))
+    local resp, post_err = self:_greader_post("reader/api/0/edit-tag", table.concat(parts, "&"))
+    if not resp then
+        return nil, post_err
+    end
+    self.read_marks_pending = {}
+    self:save_cache()
+    return #ids
 end
 
 function AlfaFeedSync:parse_probe(xml, url)
@@ -1009,6 +1389,8 @@ function AlfaFeedSync:sync(export_dir, progress_cb)
     local added_articles = {}
     self._sync_partial = { added = added_articles, built = {} }
     local failed = 0
+    local failures = {}
+    local fetched_total = 0
     local images_fetched, images_failed, images_skipped = 0, 0, 0
     local queued = self.offline_queue
     self.offline_queue = {}
@@ -1017,12 +1399,14 @@ function AlfaFeedSync:sync(export_dir, progress_cb)
             table.insert(added_articles, article)
         end
     end
+    local marks_sent = self:_flush_read_marks() or 0
     for source_i, source in ipairs(self.sources) do
         if source.enabled ~= false and source.fetch then
             self:_report(progress_cb, "Fetching", source.name or source.url or "?",
                 source_i, #self.sources, images_fetched, images_failed, source.name or "")
             local ok, result, err = pcall(source.fetch)
             if ok and type(result) == "table" and err == nil then
+                fetched_total = fetched_total + #result
                 local new_articles = {}
                 for _, article in ipairs(result) do
                     if self:article_matches_keywords(article, source) and self:storeArticle(article) then
@@ -1040,6 +1424,10 @@ function AlfaFeedSync:sync(export_dir, progress_cb)
                 end
             else
                 failed = failed + 1
+                table.insert(failures, {
+                    name = source.name or source.url or "?",
+                    err = tostring(err or result or "fetch failed"),
+                })
                 self:_note_fetch_outcome(source, 0)
             end
         end
@@ -1052,9 +1440,12 @@ function AlfaFeedSync:sync(export_dir, progress_cb)
     self._sync_partial = nil
     return {
         added = #added_articles,
+        fetched = fetched_total,
         total = #self.cache,
         exported = exported,
         failed = failed,
+        failures = failures,
+        read_marks_sent = marks_sent,
         images_fetched = images_fetched,
         images_failed = images_failed,
         images_skipped = images_skipped,
