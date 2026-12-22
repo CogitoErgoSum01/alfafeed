@@ -47,7 +47,7 @@ local AlfaFeed = WidgetContainer:extend{
     settings = nil,
     settings_file = DataStorage:getSettingsDir() .. "/" .. SETTINGS_FILE_NAME,
     news_dir = nil,
-    view_mode = "blog", -- folders | list | blog
+    view_mode = "blog", -- list | blog
     active_filter = nil,
     category_map = nil,
     nav_stack = nil,
@@ -642,6 +642,9 @@ function AlfaFeed:init()
     self.settings = LuaSettings:open(self.settings_file)
     self.news_dir = normalizePath(self.settings:readSetting("news_dir")) or self:detectDefaultDir()
     self.view_mode = self.settings:readSetting("view_mode") or "blog"
+    if self.view_mode ~= "list" and self.view_mode ~= "blog" then
+        self.view_mode = "list"
+    end
     self.active_filter = self.settings:readSetting("active_filter")
     self.nav_stack = {}
     self:loadCategoryMap()
@@ -807,17 +810,11 @@ function AlfaFeed:refresh()
     local cur = self.nav_stack[#self.nav_stack]
     if not cur then self:showSources() return end
     if cur.kind == "search" then self:showSearchResults(cur.query, true) return end
-    if self.view_mode == "folders" then
-        if cur.kind == "source" then self:showSource(cur.source, true) return end
-        self:showSources(true)
-        return
-    end
     if self.view_mode == "list" then
         self:showAllArticles(true)
         return
     end
     if cur.kind == "sources" then self:showSources(true) return end
-    if cur.kind == "source" then self:showSource(cur.source, true) return end
     if cur.kind == "all" then self:showAllArticles(true) return end
     self:showSources()
 end
@@ -2153,42 +2150,7 @@ end
 
 function AlfaFeed:showSources(keep_stack)
     if not keep_stack then self.nav_stack = {{kind="sources"}} end
-    local sources = self:listSources()
-    if self.view_mode == "list" or self.view_mode == "blog" then
-        return self:showAllArticles()
-    end
-    local items = {}
-    local all = self:collectAllArticles()
-    table.insert(items, {
-        kind = "folder",
-        title = _("All articles"),
-        meta = T(_("%1 articles · filter: %2"), #all, self:filterLabel()),
-        snippet = _("Browse every downloaded article in one list."),
-        callback = function() self:push({kind="all"}) end,
-    })
-    for idx_, src in ipairs(sources) do
-        local cat = self:categoryForSource(src.name)
-        local meta = T(_("%1 articles · %2"), src.count, ageText(src.latest))
-        if cat and cat ~= "" then meta = meta .. " · " .. cat end
-        table.insert(items, {
-            kind = "folder",
-            title = src.name,
-            meta = meta,
-            snippet = _("Open this source folder."),
-            path = src.path,
-            callback = function() self:push({kind="source", source=src}) end,
-            hold_callback = function() self:openFolderInFM(src.path) return true end,
-        })
-    end
-    self:makeScreen(T(_("News · %1 sources"), #sources), items)
-end
-
-function AlfaFeed:showSource(source, keep_stack)
-    if not keep_stack then self.nav_stack = {{kind="source", source=source}} end
-    local items = {}
-    local articles = self:collectArticles(source.path, source.name)
-    for idx_, a in ipairs(articles) do table.insert(items, a) end
-    self:makeScreen(T(_("%1 · %2 items"), source.name, #items), items)
+    return self:showAllArticles()
 end
 
 function AlfaFeed:showAllArticles(keep_stack)
@@ -2318,7 +2280,7 @@ function AlfaFeed:openViewFilterDialog()
         local function view_badge(label, icon_name, mode)
             local selected = self.view_mode == mode
             local badge_h = math.max(Screen:scaleBySize(36), math.floor(row_h * 0.52))
-            local badge_w = math.floor((content_w - 2 * Size.padding.large) / 3)
+            local badge_w = math.floor((content_w - 2 * Size.padding.large) / 2)
             local dimen = Geom:new{ w = badge_w, h = badge_h }
             local badge = InputContainer:new{
                 dimen = dimen,
@@ -2352,8 +2314,6 @@ function AlfaFeed:openViewFilterDialog()
         local function make_badge_row()
             return HorizontalGroup:new{
                 align = "center",
-                view_badge(_("Folders"), "appbar.filebrowser", "folders"),
-                HorizontalSpan:new{ width = Size.padding.large },
                 view_badge(_("List"), "align.justify", "list"),
                 HorizontalSpan:new{ width = Size.padding.large },
                 view_badge(_("Blog cards"), "book.opened", "blog"),
