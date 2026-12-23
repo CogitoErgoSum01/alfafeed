@@ -4145,41 +4145,125 @@ function AlfaFeed:_showOptionScreen(title, items_or_builder)
             { icon = "close", id = "close", callback = pop_to_home },
         },
     })
-    local content_h = row_h * #rows
-    local scroll_h = math.min(content_h, Screen:getHeight() - Size.item.height_large - Size.line.medium)
-    local scroll = ScrollableContainer:new{
-        dimen = Geom:new{ w = Screen:getWidth(), h = scroll_h },
-        VerticalGroup:new(rows),
+    local sep = LineWidget:new{
+        dimen = Geom:new{ w = Screen:getWidth(), h = Size.line.medium },
+        background = Blitbuffer.COLOR_DARK_GRAY,
     }
-    local scroll_range = Geom:new{ x = 0, y = 0, w = Screen:getWidth(), h = Screen:getHeight() }
-    scroll.ges_events = {
-        ScrollableTouch = { GestureRange:new{ ges = "touch", range = scroll_range } },
-        ScrollableSwipe = { GestureRange:new{ ges = "swipe", range = scroll_range } },
-        ScrollableHold = { GestureRange:new{ ges = "hold", range = scroll_range } },
-        ScrollableHoldPan = { GestureRange:new{ ges = "pan", range = scroll_range } },
-        ScrollableHoldRelease = { GestureRange:new{ ges = "release", range = scroll_range } },
-        ScrollablePan = { GestureRange:new{ ges = "pan", range = scroll_range } },
-        ScrollablePanRelease = { GestureRange:new{ ges = "panrelease", range = scroll_range } },
+    local btn_size = Size.item.height_default
+    local pager_probe = TextWidget:new{ text = "1 / 1", face = Font:getFace("smallinfofont") }
+    local footer_h = math.max(btn_size, pager_probe:getSize().h) + Size.padding.small * 2
+    local avail_h = Screen:getHeight() - top_bar:getSize().h - sep:getSize().h
+    local page_size = math.max(1, math.floor(avail_h / row_h))
+    local pages = math.max(1, math.ceil(#rows / page_size))
+    if pages > 1 then
+        page_size = math.max(1, math.floor((avail_h - footer_h) / row_h))
+        pages = math.max(1, math.ceil(#rows / page_size))
+    end
+    local body_h = avail_h - (pages > 1 and footer_h or 0)
+    local TopContainer = require("ui/widget/container/topcontainer")
+    local body = TopContainer:new{
+        dimen = Geom:new{ w = Screen:getWidth(), h = body_h },
+        WidgetContainer:new{ VerticalGroup:new{} },
     }
+    local pager_text
+    local content_children = { top_bar, sep, body }
+    local content_group
+    local function show_page(p)
+        local current = (screen and screen._page) or 1
+        p = math.min(math.max(1, p or current), pages)
+        if screen then
+            screen._page = p
+        end
+        local first = (p - 1) * page_size + 1
+        local last = math.min(#rows, p * page_size)
+        local slice = {}
+        for i = first, last do
+            table.insert(slice, rows[i])
+        end
+        body[1][1] = VerticalGroup:new(slice)
+        if body[1].resetLayout then
+            body[1]:resetLayout()
+        end
+        if content_group and content_group.resetLayout then
+            content_group:resetLayout()
+        end
+        if pager_text then
+            pager_text.text = p .. " / " .. pages
+        end
+        if screen then
+            UIManager:setDirty(screen, "full")
+        end
+    end
+    if pages > 1 then
+        local pad = Size.padding.large
+        pager_text = TextWidget:new{ text = "1 / " .. pages, face = Font:getFace("smallinfofont") }
+        local pager_group = HorizontalGroup:new{
+            align = "center",
+            iconBtn("chevron.left", function() show_page((screen and screen._page or 1) - 1) end, self),
+            HorizontalSpan:new{ width = pad },
+            pager_text,
+            HorizontalSpan:new{ width = pad },
+            iconBtn("chevron.right", function() show_page((screen and screen._page or 1) + 1) end, self),
+        }
+        local side_w = math.max(btn_size, pager_group:getSize().w)
+        local inner_w = Screen:getWidth() - pad * 2
+        local footer_inner = HorizontalGroup:new{
+            LeftContainer:new{
+                dimen = Geom:new{ w = side_w, h = footer_h },
+                HorizontalSpan:new{ width = btn_size },
+            },
+            CenterContainer:new{
+                dimen = Geom:new{ w = inner_w - side_w * 2, h = footer_h },
+                pager_group,
+            },
+            RightContainer:new{
+                dimen = Geom:new{ w = side_w, h = footer_h },
+                HorizontalSpan:new{ width = btn_size },
+            },
+        }
+        table.insert(content_children, FrameContainer:new{
+            padding = Size.padding.small,
+            padding_left = pad,
+            padding_right = pad,
+            bordersize = 0,
+            background = Blitbuffer.COLOR_WHITE,
+            footer_inner,
+        })
+    end
+    content_group = VerticalGroup:new(content_children)
     screen = InputContainer:new{
         dimen = Geom:new{ x = 0, y = 0, w = Screen:getWidth(), h = Screen:getHeight() },
         covers_fullscreen = true,
+        ges_events = {
+            Swipe = { GestureRange:new{
+                ges = "swipe",
+                range = Geom:new{ x = 0, y = 0, w = Screen:getWidth(), h = Screen:getHeight() },
+            } },
+        },
         FrameContainer:new{
             padding = 0,
             bordersize = 0,
             background = Blitbuffer.COLOR_WHITE,
             width = Screen:getWidth(),
             height = Screen:getHeight(),
-            VerticalGroup:new{
-                top_bar,
-                LineWidget:new{
-                    dimen = Geom:new{ w = Screen:getWidth(), h = Size.line.medium },
-                    background = Blitbuffer.COLOR_DARK_GRAY,
-                },
-                scroll,
-            },
+            content_group,
         },
     }
+    screen._page = 1
+    screen._pages = pages
+    screen._page_size = page_size
+    screen._goto_page = function(_, p) show_page(p) end
+    screen.onSwipe = function(_, ges)
+        if ges.direction == "west" or ges.direction == "southwest" then
+            show_page(screen._page + 1)
+            return true
+        end
+        if ges.direction == "east" or ges.direction == "northeast" then
+            show_page(screen._page - 1)
+            return true
+        end
+    end
+    show_page(1)
     screen._alfafeed_option_screen = true
     self._option_screen = screen
     UIManager:show(screen)
