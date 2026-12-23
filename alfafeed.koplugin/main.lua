@@ -2234,10 +2234,12 @@ function AlfaFeed:_testServerConnection(on_success)
                 then
                 hint = " " .. _("Hint: local servers usually use http://, not https://.")
             end
+            logger.warn("AlfaFeed server connection failed:", tostring(err))
             show_feedback_modal(_("Connection failed"),
                 T(_("Connection failed: %1"), tostring(err)) .. hint)
             return
         end
+        logger.info("AlfaFeed server connection ok")
         show_feedback_modal(_("Connected"),
             _("Server is alive ✅"), on_success)
     end)
@@ -4391,6 +4393,7 @@ end
 
 function AlfaFeed:openArticle(path)
     if not path then return end
+    logger.dbg("AlfaFeed open article:", path)
     self:_markArticleOpened(path)
     local sync_plugin = self:loadSyncPlugin()
     if sync_plugin then
