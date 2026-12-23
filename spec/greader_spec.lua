@@ -198,6 +198,31 @@ describe("greader account transport", function()
             assert.is_nil(seen_params[1].s)
             assert.are.equal("user/-/state/com.google/read", seen_params[1].xt)
         end)
+
+        it("per-source max_per_feed caps account fetch below global", function()
+            local inst = account_sync()
+            inst._greader_request = function(_, path, params)
+                if not params.c then
+                    return {
+                        items = {
+                            { id = "i1", title = "One", canonical = { { href = "https://x/1" } } },
+                            { id = "i2", title = "Two", canonical = { { href = "https://x/2" } } },
+                        },
+                        continuation = "tok2",
+                    }
+                end
+                return {
+                    items = {
+                        { id = "i3", title = "Three", canonical = { { href = "https://x/3" } } },
+                        { id = "i4", title = "Four", canonical = { { href = "https://x/4" } } },
+                    },
+                }
+            end
+            local articles, err = inst:_fetch_account_source({ name = "Src", server_id = "feed/http://x/feed", max_per_feed = 1 })
+            assert.is_nil(err)
+            assert.are.equal(1, #articles)
+            assert.are.equal("i1", articles[1].server_id)
+        end)
     end)
 
     describe("transport routing", function()

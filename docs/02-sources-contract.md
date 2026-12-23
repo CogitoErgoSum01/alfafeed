@@ -29,6 +29,7 @@ written by older builds load with these defaults:
 | Show title / author / date / image / description | On (EPUB body; title, description and image also gate list rows) |
 | Report as broken if empty | On (3 consecutive empty fetches mark the source broken in the feeds list) |
 | Max items to keep | 100 per source (cache retention, distinct from the per-fetch cap) |
+| Articles per sync | 20 per source (fetch cap in both transports; cycle 5/10/20/50/100/200 in Advanced) |
 | Keyword blacklist / whitelist | None (substring match on title, summary and content) |
 | Tags | None (stored, shown in the editor) |
 
