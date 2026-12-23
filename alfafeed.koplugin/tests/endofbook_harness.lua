@@ -150,7 +150,7 @@ UIManager.scheduleIn = function(a, b, c)
     local fn = c or b
     table.insert(UIManager._queue, fn)
 end
-function UIManager:setDirty() end
+function UIManager:setDirty(widget) self._dirty_widget = widget end
 function UIManager:forceRePaint() end
 function UIManager:step()
     local fn = table.remove(self._queue, 1)
@@ -833,6 +833,24 @@ check("feed5 feeds list meta marks broken sources", function()
     return true
 end)
 
+check("feeds close button returns home instead of closing plugin", function()
+    UIManager:reset()
+    write_test_opml()
+    local inst = new_instance(bfile)
+    inst.path = script_dir .. "/.."
+    local home_called, closed = false, false
+    inst.showAllArticles = function() home_called = true end
+    inst.closeScreen = function() closed = true end
+    inst:showFeedManager()
+    local scr = inst.screen_widget
+    expect(scr.close_button ~= nil, "feeds screen close button missing")
+    home_called, closed = false, false
+    scr.close_button.callback()
+    expect(home_called, "feeds close did not return home")
+    expect(not closed, "feeds close closed the plugin")
+    return true
+end)
+
 check("feed5 display flags hide title in rows", function()
     UIManager:reset()
     os.execute("mkdir -p " .. tmpbase .. "/alfafeed")
@@ -934,6 +952,12 @@ check("form toggle flips in place without rebuild and persists", function()
     local stored = sync.source_overrides["https://x/typed-toggle"]
     expect(stored ~= nil, "source not stored after save")
     expect(stored.enabled == (not initial_enabled), "toggled enabled state not persisted")
+    UIManager._dirty_widget = nil
+    form.on_toggle_fetch_images()
+    expect(UIManager._dirty_widget == form, "fetch toggle does not dirty top-level form")
+    UIManager._dirty_widget = nil
+    form.on_toggle_enabled()
+    expect(UIManager._dirty_widget == form, "enabled toggle does not dirty top-level form")
     return true
 end)
 
