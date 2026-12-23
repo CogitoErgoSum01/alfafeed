@@ -3225,6 +3225,61 @@ check("storage screen close goes home in one tap, chevron back goes to settings"
     return true
 end)
 
+check("news screen onShow requests ui refresh not full", function()
+    UIManager:reset()
+    local inst = new_instance(bfile)
+    inst.path = script_dir .. "/.."
+    inst:makeScreen("t", {})
+    local top = inst.screen_widget
+    expect(top ~= nil, "screen missing")
+    local mode = nil
+    local orig_set_dirty = UIManager.setDirty
+    UIManager.setDirty = function(_, _, fn)
+        if fn then
+            mode = fn()
+        end
+    end
+    top:onShow()
+    UIManager.setDirty = orig_set_dirty
+    expect(mode == "ui", "onShow dirty mode=" .. tostring(mode))
+    return true
+end)
+
+check("read-state sync rebuilds screen only when articles were marked", function()
+    UIManager:reset()
+    local inst = new_instance(bfile)
+    inst.path = script_dir .. "/.."
+    inst.settings = {
+        readSetting = function() return {} end,
+        saveSetting = function() end,
+        flush = function() end,
+    }
+    inst:makeScreen("t", {})
+    local before = inst.screen_widget
+    expect(before ~= nil, "screen missing")
+    inst.loadSyncPlugin = function()
+        return {
+            sync_read_state = function() return { read_paths = {}, read_marked = 0 } end,
+            cache = {},
+            sources = {},
+        }
+    end
+    inst:_runReadStateSync()
+    UIManager:flush()
+    expect(inst.screen_widget == before, "screen rebuilt with read_marked=0")
+    inst.loadSyncPlugin = function()
+        return {
+            sync_read_state = function() return { read_paths = {}, read_marked = 2 } end,
+            cache = {},
+            sources = {},
+        }
+    end
+    inst:_runReadStateSync()
+    UIManager:flush()
+    expect(inst.screen_widget ~= before, "screen not rebuilt with read_marked=2")
+    return true
+end)
+
 print(string.format("passes=%d failures=%d", passes, failures))
 os.execute("rm -rf " .. tmpbase)
 if failures > 0 then os.exit(1) end

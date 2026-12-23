@@ -886,7 +886,7 @@ function NewsScreen:onCloseWidget()
 end
 
 function NewsScreen:onShow()
-    UIManager:setDirty(self, function() return "full", self.dimen end)
+    UIManager:setDirty(self, function() return "ui", self.dimen end)
 end
 
 function NewsScreen:paintTo(bb, x, y)
@@ -1544,7 +1544,7 @@ function AlfaFeed:_runReadStateSync()
     if queued then
         plugin:_flush_read_marks()
     end
-    if self.screen_widget then
+    if self.screen_widget and result and result.read_marked and result.read_marked > 0 then
         self:refresh()
     end
 end
