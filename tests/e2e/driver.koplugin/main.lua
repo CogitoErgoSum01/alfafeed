@@ -61,7 +61,7 @@ function E2EDriver:runScenario()
     end
     local ok, err = pcall(function()
         local config = dofile(self.path .. "/e2e_config.lua")
-        if config.scenario == "picker_add" or config.scenario == "chooser_server" or config.scenario == "form_keyboard" or config.scenario == "pagination_footer" or config.scenario == "filter_scroll" or config.scenario == "picker_wait" or config.scenario == "summary_ok" or config.scenario == "account_sync" or config.scenario == "opml_import" or config.scenario == "invalid_url" or config.scenario == "password_dialog" or config.scenario == "server_reach" or config.scenario == "test_conn" or config.scenario == "auth_fallback" or config.scenario == "picker_pages" or config.scenario == "picker_multi" or config.scenario == "sync_failures" or config.scenario == "home_relocate1" or config.scenario == "order_by" or config.scenario == "diag_back" then
+        if config.scenario == "picker_add" or config.scenario == "chooser_server" or config.scenario == "form_keyboard" or config.scenario == "pagination_footer" or config.scenario == "filter_pagination" or config.scenario == "picker_wait" or config.scenario == "summary_ok" or config.scenario == "account_sync" or config.scenario == "opml_import" or config.scenario == "invalid_url" or config.scenario == "password_dialog" or config.scenario == "server_reach" or config.scenario == "test_conn" or config.scenario == "auth_fallback" or config.scenario == "picker_pages" or config.scenario == "picker_multi" or config.scenario == "sync_failures" or config.scenario == "home_relocate1" or config.scenario == "order_by" or config.scenario == "diag_back" then
             local okf, errf = pcall(function()
                 if config.scenario == "picker_add" then
                     self:runPickerAddScenario(config, lines, finish)
@@ -100,7 +100,7 @@ function E2EDriver:runScenario()
                 elseif config.scenario == "sync_failures" then
                     self:runSyncFailuresScenario(config, lines, finish)
                 else
-                    self:runFilterScrollScenario(config, lines, finish)
+                    self:runFilterPaginationScenario(config, lines, finish)
                 end
             end)
             if not okf then
@@ -952,7 +952,7 @@ function E2EDriver:runDiagBackScenario(config, lines, finish)
     run_next()
 end
 
-function E2EDriver:runFilterScrollScenario(config, lines, finish)
+function E2EDriver:runFilterPaginationScenario(config, lines, finish)
     local UIManager = require("ui/uimanager")
     local Screen = require("device").screen
     local main_chunk = assert(loadfile(self.path .. "/../alfafeed.koplugin/main.lua"))
@@ -975,7 +975,7 @@ function E2EDriver:runFilterScrollScenario(config, lines, finish)
     }
     inst.listSources = function()
         local out = {}
-        for i = 1, 20 do
+        for i = 1, 60 do
             table.insert(out, { name = "src" .. i })
         end
         return out
@@ -1069,8 +1069,13 @@ function E2EDriver:runFilterScrollScenario(config, lines, finish)
     end)
     table.insert(steps, function()
         local option_screen = inst._option_screen
+        local screenshot_path = os.getenv("ALFAFEED_SCREENSHOT")
+        if screenshot_path then
+            require("device").screen:shot(screenshot_path)
+        end
         table.insert(lines, "feed_first_row=" .. tostring(option_screen ~= nil and find_row(option_screen, "src1") ~= nil))
-        table.insert(lines, "feed_last_row=" .. tostring(option_screen ~= nil and find_row(option_screen, "src20") ~= nil))
+        table.insert(lines, "pager_shown=" .. tostring(option_screen ~= nil and option_screen._pages ~= nil and option_screen._pages > 1))
+        table.insert(lines, "feed_last_row_first_page=" .. tostring(option_screen ~= nil and find_row(option_screen, "src20") ~= nil))
         local all_row = option_screen and find_row(option_screen, "All feeds")
         table.insert(lines, "all_feeds_found=" .. tostring(all_row ~= nil and all_row.right_icon == "check"))
         local row6 = option_screen and find_row(option_screen, "src6")
@@ -1083,6 +1088,45 @@ function E2EDriver:runFilterScrollScenario(config, lines, finish)
         table.insert(lines, "stays_on_feed_screen=" .. tostring(inst._option_screen ~= nil))
         table.insert(lines, "filter_applied=" .. tostring(
             inst.active_filter ~= nil and inst.active_filter.kind == "source" and inst.active_filter.value == "src6"))
+    end)
+    table.insert(steps, function()
+        local option_screen = inst._option_screen
+        local function find_pager_next(root)
+            local seen = {}
+            local function walk(node)
+                if type(node) ~= "table" or seen[node] then
+                    return nil
+                end
+                seen[node] = true
+                if node.icon == "chevron.right" and type(node.callback) == "function" then
+                    return node
+                end
+                for key, child in pairs(node) do
+                    if key ~= "show_parent" and key ~= "ui" and type(child) == "table" then
+                        local found = walk(child)
+                        if found then
+                            return found
+                        end
+                    end
+                end
+                return nil
+            end
+            return walk(root)
+        end
+        local turns = 0
+        while option_screen and find_row(option_screen, "src20") == nil and turns < 10 do
+            local next_btn = find_pager_next(option_screen)
+            if not next_btn then
+                break
+            end
+            next_btn.callback()
+            turns = turns + 1
+        end
+        table.insert(lines, "pager_turns=" .. turns)
+        table.insert(lines, "feed_last_row_after_turn=" .. tostring(
+            option_screen ~= nil and find_row(option_screen, "src20") ~= nil))
+    end)
+    table.insert(steps, function()
         local back_btn = find_icon_button(inst._option_screen, "chevron.left")
         if not back_btn then
             error("feed back button not found")

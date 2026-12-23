@@ -3280,6 +3280,142 @@ check("read-state sync rebuilds screen only when articles were marked", function
     return true
 end)
 
+local function visible_row_titles(root)
+    local titles = {}
+    local seen = {}
+    local function walk(node)
+        if type(node) ~= "table" or seen[node] then
+            return
+        end
+        seen[node] = true
+        if type(node.title) == "string" and type(node.onTap) == "function" then
+            table.insert(titles, node.title)
+        end
+        for _, child in pairs(node) do
+            if type(child) == "table" then
+                walk(child)
+            end
+        end
+    end
+    walk(root)
+    return titles
+end
+
+local function tree_texts(root)
+    local out = {}
+    local seen = {}
+    local function walk(node)
+        if type(node) ~= "table" or seen[node] then
+            return
+        end
+        seen[node] = true
+        if type(node.text) == "string" then
+            table.insert(out, node.text)
+        end
+        for _, child in pairs(node) do
+            if type(child) == "table" then
+                walk(child)
+            end
+        end
+    end
+    walk(root)
+    return out
+end
+
+check("option screen paginates long lists with pager and swipe", function()
+    UIManager:reset()
+    local inst = new_instance(bfile)
+    inst.path = script_dir .. "/.."
+    local items = {}
+    for i = 1, 60 do
+        items[i] = { name = "Feed" .. i }
+    end
+    inst:_showOptionScreen("Feed filtering", items)
+    local scr = inst._option_screen
+    expect(scr ~= nil, "option screen missing")
+    expect(scr._pages ~= nil and scr._pages > 1, "pages=" .. tostring(scr._pages))
+    local titles = visible_row_titles(scr)
+    expect(#titles == scr._page_size,
+        "first page rows=" .. #titles .. " page_size=" .. tostring(scr._page_size))
+    expect(titles[1] == "Feed1", "first row=" .. tostring(titles[1]))
+    local texts = tree_texts(scr)
+    local pager_found = false
+    for _, t in ipairs(texts) do
+        if t == "1 / " .. scr._pages then
+            pager_found = true
+        end
+    end
+    expect(pager_found, "pager indicator missing")
+    scr:_goto_page(2)
+    UIManager:flush()
+    titles = visible_row_titles(scr)
+    expect(titles[1] == "Feed" .. (scr._page_size + 1),
+        "page2 first row=" .. tostring(titles[1]))
+    scr:onSwipe({ direction = "west" })
+    UIManager:flush()
+    titles = visible_row_titles(scr)
+    expect(titles[1] == "Feed" .. (scr._page_size * 2 + 1) or scr._page == scr._pages,
+        "swipe west did not advance: first=" .. tostring(titles[1]) .. " page=" .. tostring(scr._page))
+    scr:onSwipe({ direction = "east" })
+    UIManager:flush()
+    titles = visible_row_titles(scr)
+    expect(titles[1] == "Feed" .. (scr._page_size + 1),
+        "swipe east did not go back: first=" .. tostring(titles[1]))
+    return true
+end)
+
+check("option screen tap on later page moves check and stays", function()
+    UIManager:reset()
+    local inst = new_instance(bfile)
+    inst.path = script_dir .. "/.."
+    local items = {}
+    for i = 1, 30 do
+        items[i] = { name = "Feed" .. i }
+    end
+    inst:_showOptionScreen("Feed filtering", items)
+    local scr = inst._option_screen
+    scr:_goto_page(2)
+    UIManager:flush()
+    local target_title = "Feed" .. (scr._page_size + 1)
+    local target
+    local seen = {}
+    local function walk(node)
+        if type(node) ~= "table" or seen[node] or target then
+            return
+        end
+        seen[node] = true
+        if node.title == target_title and type(node.on_tap) == "function" then
+            target = node
+            return
+        end
+        for _, child in pairs(node) do
+            if type(child) == "table" then
+                walk(child)
+            end
+        end
+    end
+    walk(scr)
+    expect(target ~= nil, "page2 row missing: " .. target_title)
+    target.on_tap()
+    UIManager:flush()
+    expect(target.right_icon == "check", "tapped row not checked: " .. tostring(target.right_icon))
+    expect(inst._option_screen == scr, "option screen closed after tap")
+    return true
+end)
+
+check("option screen single page renders all rows without pager", function()
+    UIManager:reset()
+    local inst = new_instance(bfile)
+    inst.path = script_dir .. "/.."
+    inst:_showOptionScreen("View", { { name = "List" }, { name = "Blog cards" } })
+    local scr = inst._option_screen
+    expect(scr ~= nil and scr._pages == 1, "single page expected, pages=" .. tostring(scr and scr._pages))
+    local titles = visible_row_titles(scr)
+    expect(#titles == 2 and titles[1] == "List" and titles[2] == "Blog cards",
+        "single page rows=" .. table.concat(titles, ","))
+    return true
+end)
+
 print(string.format("passes=%d failures=%d", passes, failures))
 os.execute("rm -rf " .. tmpbase)
 if failures > 0 then os.exit(1) end
