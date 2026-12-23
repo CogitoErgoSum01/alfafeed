@@ -6,34 +6,57 @@
 
 ## Main features
 
-- **Direct RSS sync**: add feeds by URL or import an OPML subscription file, then tap Sync in the AlfaFeed top bar. Articles download as EPUBs and stay available offline.
-- **Resilient fetching**: every feed is a standard RSS/Atom URL; dead feeds time out and are skipped, so one bad source never blocks the rest of your news.
-- **Two ways to browse**: List (all files) and Blog cards with thumbnails. Scan everything quickly in one list, filtered by category or source folder.
-- **View & filters**: filter the list by category or by source folder and clear the filter in one tap. Your last view and filter are remembered.
-- **Settings screen**: tap the gear in the top bar to reach every configuration area in one list (areas land per linked issue; unwired ones say so).
-- **Reading comfort**: full-height article reader with estimated minutes-to-read, plus KOReader's font, size and spacing settings.
+- **Direct RSS sync**: feeds by URL, OPML import or server account; articles download as EPUBs and stay available offline.
+- **Resilient fetching**: dead feeds time out and are skipped, so one bad source never blocks the rest of your news.
+- **Two ways to browse**: List and Blog cards; imageless articles get a dummy cover. Meta lines show source, minutes-to-read and age, and the footer shows the article count and pager.
+- **View & filters**: switch List/Blog, order by date, feed, name, random or read state, and filter by feed. Your last view, order and filter are remembered, with reset to defaults in one tap.
+- **Feeds management**: browse every feed with its enabled state, add by URL, OPML or server account, and edit per feed (category, fetch transport, image fetching, Advanced limits and keyword filters).
+- **Read-state sync**: opened articles are marked in list and blog views, and read state syncs to your server account.
+- **Reading comfort**: minutes-to-read estimate in every meta line, plus KOReader's font, size and spacing settings in the full-height article reader.
 - **End-of-article navigation**: at the last page, jump to the Previous or Next article, or go back to the AlfaFeed list.
 - **Article actions**: open, delete, or show any article in the file manager.
 - **Works where KOReader works**: e-ink devices (Kindle, Kobo) and desktop KOReader, with the same plugin.
 
 ## Screenshots
 
-<img src="docs/screenshots/blog-cards.png" alt="Blog cards view: articles with preview text" width="500">
-
-*Blog cards view: articles with preview text for quick scanning.*
-
-<img src="docs/screenshots/list.png" alt="List view: every article as a title and meta line" width="500">
-
-*List view: all articles as compact title and meta lines.*
-
-
-<img src="docs/screenshots/view-and-filters.png" alt="View and filters dialog: view modes, clear filter, categories and sources" width="500">
-
-*View & filters: switch views and filter by category or source.*
-
-<img src="docs/screenshots/end-of-article.png" alt="End of article dialog: Previous article, Next article, Back to AlfaFeed, Close" width="500">
-
-*End of article: move to the previous or next article, or back to the list.*
+<table>
+  <tr>
+    <td align="center">
+      <img src="docs/screenshots/blog-cards.png" alt="Blog cards view: article cards with covers and minutes-to-read in the meta line" width="100%">
+      <br><em>Blog cards view: articles with covers and preview text for quick scanning.</em>
+    </td>
+    <td align="center">
+      <img src="docs/screenshots/list.png" alt="List view: every article as a title and meta line with minutes-to-read" width="100%">
+      <br><em>List view: all articles as compact title and meta lines, with the article count and pager in the footer.</em>
+    </td>
+  </tr>
+  <tr>
+    <td align="center">
+      <img src="docs/screenshots/view-and-filters.png" alt="View and filters dialog: View, Order by and Feed filtering sections" width="100%">
+      <br><em>View &amp; filters: switch views, order articles and filter by feed.</em>
+    </td>
+    <td align="center">
+      <img src="docs/screenshots/feeds.png" alt="Feeds list: every configured feed with its enabled state" width="100%">
+      <br><em>Feeds: every source at a glance, enabled or disabled.</em>
+    </td>
+  </tr>
+  <tr>
+    <td align="center">
+      <img src="docs/screenshots/edit-feed.png" alt="Edit feed screen: per-feed name, category, transport and toggles, with Advanced settings" width="100%">
+      <br><em>Edit feed: per-feed settings, with Advanced limits and keyword filters.</em>
+    </td>
+    <td align="center">
+      <img src="docs/screenshots/add-feed.png" alt="Add feed dialog: add by feed URL, OPML file or server account" width="100%">
+      <br><em>Add feed: by URL, OPML file or server account.</em>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" colspan="2">
+      <img src="docs/screenshots/end-of-article.png" alt="End of article dialog: Previous article, Next article, Back to AlfaFeed, Close" width="50%">
+      <br><em>End of article: move to the previous or next article, or back to the list.</em>
+    </td>
+  </tr>
+</table>
 
 ## Installation
 
