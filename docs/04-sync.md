@@ -71,6 +71,21 @@ Notes:
   folder, and removes source folders left empty, persisting the
   empty cache so the next sync re-fetches everything. Feed
   configuration (`sources.lua`, `feeds.opml`) is untouched.
+- Feeds usage (Settings > Storage) walks the news folder each time
+  it opens and lists every source folder with its article count
+  and size on disk, largest first, plus a root row for loose
+  files. The total sits in the footer left corner; per-source rows
+  sum to it. `cache.lua` is not listed (Clean cache owns it). The
+  screen has no sync/search/settings or funnel buttons, only back
+  and close buttons. Every configured feed is listed, even at
+  zero: cleaning a source keeps its row at "0 articles · 0 B"
+  until the feed itself is deleted. Tapping a source opens a
+  "Clean data from {feed}?" confirmation modal listing exactly
+  what will be deleted (EPUB files with embedded images, sidecar
+  folders, other files, and cached/queued entries for the source),
+  one icon-prefixed line per data set; confirming deletes only
+  that source and refreshes the list. Clean cache remains the
+  whole-library purge.
 - List building is lazy (#43): collectors scan filenames and mtimes
   only; snippets and covers are extracted when a row is rendered
   (blog view also extracts covers) and memoized on the item, and

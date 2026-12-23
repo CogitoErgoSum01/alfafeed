@@ -2154,6 +2154,245 @@ function AlfaFeedSync:epub_path(article, export_dir)
     return base .. "/" .. rel
 end
 
+function AlfaFeedSync:_format_bytes(bytes)
+    local _ = self
+    local value = tonumber(bytes) or 0
+    local unit = "B"
+    for _, next_unit in ipairs({ "KB", "MB", "GB", "TB" }) do
+        if value < 1024 then
+            break
+        end
+        value = value / 1024
+        unit = next_unit
+    end
+    if unit == "B" then
+        return string.format("%d B", math.floor(value))
+    end
+    return string.format("%.1f %s", value, unit)
+end
+
+function AlfaFeedSync:storage_usage(export_dir)
+    local usage = { total = 0, count = 0, sources = {} }
+    local lfs = runtime_require("libs/libkoreader-lfs")
+    if not (lfs and lfs.dir and lfs.attributes) then
+        return usage
+    end
+    local function is_dir(path)
+        return lfs.attributes(path, "mode") == "directory"
+    end
+    local function file_size(path)
+        return tonumber(lfs.attributes(path, "size")) or 0
+    end
+    local function walk(dir, acc)
+        for entry in lfs.dir(dir) do
+            if entry ~= "." and entry ~= ".." then
+                local path = dir .. "/" .. entry
+                if is_dir(path) then
+                    walk(path, acc)
+                else
+                    acc.bytes = acc.bytes + file_size(path)
+                    if entry:sub(-5) == ".epub" then
+                        acc.count = acc.count + 1
+                    end
+                end
+            end
+        end
+    end
+    local base = self:news_dir(export_dir)
+    local root = { count = 0, bytes = 0 }
+    if base and is_dir(base) then
+        pcall(function()
+            for entry in lfs.dir(base) do
+                if entry ~= "." and entry ~= ".." then
+                    local path = base .. "/" .. entry
+                    if is_dir(path) then
+                        local acc = { count = 0, bytes = 0 }
+                        walk(path, acc)
+                        if acc.bytes > 0 or acc.count > 0 then
+                            table.insert(usage.sources, { name = entry, count = acc.count, bytes = acc.bytes })
+                        end
+                    else
+                        root.bytes = root.bytes + file_size(path)
+                        if entry:sub(-5) == ".epub" then
+                            root.count = root.count + 1
+                        end
+                    end
+                end
+            end
+        end)
+    end
+    if root.bytes > 0 or root.count > 0 then
+        table.insert(usage.sources, { name = ".", count = root.count, bytes = root.bytes, root = true })
+    end
+    local seen = {}
+    for _, row in ipairs(usage.sources) do
+        seen[row.name] = true
+    end
+    for _, source in ipairs(self.sources or {}) do
+        if source.name then
+            local folder = tostring(source.name):gsub("[/\\]", "-"):match("^%s*(.-)%s*$") or ""
+            if folder == "" then
+                folder = "AlfaFeed"
+            end
+            if not seen[folder] and not seen[source.name] then
+                table.insert(usage.sources, { name = source.name, count = 0, bytes = 0 })
+                seen[source.name] = true
+            end
+        end
+    end
+    table.sort(usage.sources, function(a, b)
+        if a.bytes ~= b.bytes then
+            return a.bytes > b.bytes
+        end
+        return a.name < b.name
+    end)
+    for _, row in ipairs(usage.sources) do
+        usage.total = usage.total + row.bytes
+        usage.count = usage.count + row.count
+    end
+    return usage
+end
+
+function AlfaFeedSync:_scan_source_dir(dir, manifest)
+    local lfs = runtime_require("libs/libkoreader-lfs")
+    if not (lfs and lfs.dir and lfs.attributes) then
+        return
+    end
+    local function is_dir(path)
+        return lfs.attributes(path, "mode") == "directory"
+    end
+    local function dir_bytes(path)
+        local total = 0
+        for entry in lfs.dir(path) do
+            if entry ~= "." and entry ~= ".." then
+                local child = path .. "/" .. entry
+                if is_dir(child) then
+                    total = total + dir_bytes(child)
+                else
+                    total = total + (tonumber(lfs.attributes(child, "size")) or 0)
+                end
+            end
+        end
+        return total
+    end
+    for entry in lfs.dir(dir) do
+        if entry ~= "." and entry ~= ".." then
+            local path = dir .. "/" .. entry
+            if is_dir(path) and entry:sub(-4) == ".sdr" then
+                manifest.sidecars = manifest.sidecars + 1
+                manifest.sidecar_bytes = manifest.sidecar_bytes + dir_bytes(path)
+            elseif is_dir(path) then
+                self:_scan_source_dir(path, manifest)
+            else
+                local bytes = tonumber(lfs.attributes(path, "size")) or 0
+                if entry:sub(-5) == ".epub" then
+                    manifest.epubs = manifest.epubs + 1
+                    manifest.epub_bytes = manifest.epub_bytes + bytes
+                else
+                    manifest.other_files = manifest.other_files + 1
+                    manifest.other_bytes = manifest.other_bytes + bytes
+                end
+            end
+        end
+    end
+end
+
+function AlfaFeedSync:source_deletion_manifest(source_name, export_dir)
+    local manifest = {
+        epubs = 0, epub_bytes = 0, sidecars = 0, sidecar_bytes = 0,
+        other_files = 0, other_bytes = 0, cache_entries = 0, queued = 0,
+        wordcount_rows = 0, total_bytes = 0,
+    }
+    local lfs = runtime_require("libs/libkoreader-lfs")
+    local base = self:news_dir(export_dir)
+    local dir = base and (base .. "/" .. source_name)
+    if dir and lfs and lfs.dir and lfs.attributes
+        and lfs.attributes(dir, "mode") == "directory" then
+        pcall(function()
+            self:_scan_source_dir(dir, manifest)
+        end)
+    end
+    for _, article in ipairs(self.cache or {}) do
+        if article.source == source_name then
+            manifest.cache_entries = manifest.cache_entries + 1
+        end
+    end
+    for _, article in ipairs(self.offline_queue or {}) do
+        if article.source == source_name then
+            manifest.queued = manifest.queued + 1
+        end
+    end
+    self:load_word_counts()
+    local prefix = source_name .. "/"
+    for relpath in pairs(self._word_counts) do
+        if relpath:sub(1, #prefix) == prefix then
+            manifest.wordcount_rows = manifest.wordcount_rows + 1
+        end
+    end
+    manifest.total_bytes = manifest.epub_bytes + manifest.sidecar_bytes + manifest.other_bytes
+    return manifest
+end
+
+function AlfaFeedSync:clean_source(source_name, export_dir)
+    local manifest = self:source_deletion_manifest(source_name, export_dir)
+    local lfs = runtime_require("libs/libkoreader-lfs")
+    local base = self:news_dir(export_dir)
+    local function remove_tree(path)
+        if lfs.attributes(path, "mode") == "directory" then
+            for entry in lfs.dir(path) do
+                if entry ~= "." and entry ~= ".." then
+                    remove_tree(path .. "/" .. entry)
+                end
+            end
+        end
+        os.remove(path)
+    end
+    if base and lfs and lfs.dir and lfs.attributes then
+        pcall(function()
+            remove_tree(base .. "/" .. source_name)
+        end)
+    end
+    local kept = {}
+    for _, article in ipairs(self.cache or {}) do
+        if article.source ~= source_name then
+            table.insert(kept, article)
+        end
+    end
+    self.cache = kept
+    self.cache_keys = {}
+    for _, article in ipairs(self.cache) do
+        local key = self:articleKey(article)
+        if key ~= nil then
+            self.cache_keys[key] = true
+        end
+    end
+    local kept_queue = {}
+    for _, article in ipairs(self.offline_queue or {}) do
+        if article.source ~= source_name then
+            table.insert(kept_queue, article)
+        end
+    end
+    self.offline_queue = kept_queue
+    self:load_word_counts()
+    local prefix = source_name .. "/"
+    local removed_rows = 0
+    for relpath in pairs(self._word_counts) do
+        if relpath:sub(1, #prefix) == prefix then
+            self._word_counts[relpath] = nil
+            removed_rows = removed_rows + 1
+        end
+    end
+    if removed_rows > 0 then
+        self._word_counts_dirty = true
+        self:save_word_counts()
+    end
+    self:save_cache()
+    self:_log("info", "AlfaFeed clean source:", source_name,
+        "epubs=" .. manifest.epubs, "sidecars=" .. manifest.sidecars,
+        "cache=" .. manifest.cache_entries)
+    return manifest
+end
+
 function AlfaFeedSync:clean_cache(export_dir)
     local counts = { articles = #self.cache, queued = #self.offline_queue, files = 0, dirs = 0 }
     local base = self:news_dir(export_dir)

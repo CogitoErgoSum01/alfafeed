@@ -54,12 +54,39 @@ describe("alfafeed", function()
         return {
             mkdir = function(p) os.execute("mkdir -p " .. p) end,
             attributes = function(p, attr)
-                local fh = io.open(p, "r")
-                if fh then
-                    fh:close()
-                    if attr == "mode" then return "file" end
+                if attr == "mode" then
+                    if os.execute("test -d '" .. p .. "'") == 0 then
+                        return "directory"
+                    end
+                    local fh = io.open(p, "r")
+                    if fh then
+                        fh:close()
+                        return "file"
+                    end
+                elseif attr == "size" then
+                    local fh = io.open(p, "rb")
+                    if fh then
+                        local size = fh:seek("end")
+                        fh:close()
+                        return size
+                    end
                 end
                 return nil
+            end,
+            dir = function(p)
+                local list = {}
+                local fh = io.popen("ls -1A '" .. p .. "' 2>/dev/null")
+                if fh then
+                    for line in fh:lines() do
+                        table.insert(list, line)
+                    end
+                    fh:close()
+                end
+                local i = 0
+                return function()
+                    i = i + 1
+                    return list[i]
+                end
             end,
         }
     end
@@ -1128,6 +1155,148 @@ describe("alfafeed", function()
         restore_logger()
         assert.is_true(log_text(lines, "warn"):find("read-state", 1, true) ~= nil)
         assert.is_true(log_text(lines, "info"):find("read-state", 1, true) ~= nil)
+    end)
+
+    local function write_sized(path, bytes)
+        local dir = path:match("^(.*)/[^/]+$")
+        if dir then
+            os.execute("mkdir -p '" .. dir .. "'")
+        end
+        local fh = assert(io.open(path, "w"))
+        fh:write(string.rep("x", bytes))
+        fh:close()
+    end
+
+    it("storage usage aggregates per-source sizes sorted desc with cache and root rows", function()
+        reset_root()
+        local base = spec_root .. "/news"
+        write_sized(base .. "/FeedA/a1.epub", 100)
+        write_sized(base .. "/FeedA/a2.epub", 50)
+        write_sized(base .. "/FeedA/sub/a3.epub", 70)
+        write_sized(base .. "/FeedB/b1.epub", 300)
+        write_sized(base .. "/stray.txt", 20)
+        local plugin = AlfaFeedSync:new({})
+        write_sized(plugin:data_dir() .. "/cache.lua", 40)
+        plugin:addSource({ name = "FeedC", fetch = function() return {} end })
+        local usage = plugin:storage_usage(base)
+        assert.are.equal(540, usage.total)
+        assert.are.equal(4, usage.count)
+        local sum = 0
+        for _, row in ipairs(usage.sources) do
+            sum = sum + row.bytes
+            assert.is_true(row.name ~= "cache.lua")
+        end
+        assert.are.equal(usage.total, sum)
+        assert.are.equal("FeedB", usage.sources[1].name)
+        assert.are.equal(300, usage.sources[1].bytes)
+        assert.are.equal(1, usage.sources[1].count)
+        assert.are.equal("FeedA", usage.sources[2].name)
+        assert.are.equal(220, usage.sources[2].bytes)
+        assert.are.equal(3, usage.sources[2].count)
+        assert.are.equal(20, usage.sources[3].bytes)
+        assert.are.equal("FeedC", usage.sources[4].name)
+        assert.are.equal(0, usage.sources[4].bytes)
+        assert.are.equal(0, usage.sources[4].count)
+    end)
+
+    it("bundled custom icons exist in the plugin icons folder", function()
+        local expected = {
+            ["play.svg"] = "235.52",
+            ["storage.svg"] = "713.92",
+            ["clean-cache.svg"] = "58.5833",
+        }
+        for file, fragment in pairs(expected) do
+            local fh = assert(io.open("alfafeed.koplugin/icons/" .. file, "r"))
+            local content = fh:read("*a")
+            fh:close()
+            assert.is_true(content:find("viewBox", 1, true) ~= nil, file)
+            assert.is_true(content:find(fragment, 1, true) ~= nil, file)
+        end
+    end)
+
+    it("deletion manifest counts epubs sidecars other files and cache entries", function()
+        reset_root()
+        local base = spec_root .. "/news"
+        write_sized(base .. "/FeedA/a1.epub", 100)
+        write_sized(base .. "/FeedA/a2.epub", 50)
+        write_sized(base .. "/FeedA/sub/a3.epub", 70)
+        write_sized(base .. "/FeedA/Title One.sdr/meta.txt", 30)
+        write_sized(base .. "/FeedA/loose.png", 10)
+        write_sized(base .. "/FeedB/b1.epub", 300)
+        local plugin = AlfaFeedSync:new({})
+        plugin.cache = {
+            { title = "A1", url = "https://x/a1", source = "FeedA" },
+            { title = "A2", url = "https://x/a2", source = "FeedA" },
+            { title = "B1", url = "https://x/b1", source = "FeedB" },
+        }
+        plugin.offline_queue = { { title = "Q1", url = "https://x/q1", source = "FeedA" } }
+        plugin:remember_word_count("FeedA/a1.epub", "<p>one two three</p>")
+        local manifest = plugin:source_deletion_manifest("FeedA", base)
+        assert.are.equal(3, manifest.epubs)
+        assert.are.equal(220, manifest.epub_bytes)
+        assert.are.equal(1, manifest.sidecars)
+        assert.are.equal(30, manifest.sidecar_bytes)
+        assert.are.equal(1, manifest.other_files)
+        assert.are.equal(10, manifest.other_bytes)
+        assert.are.equal(2, manifest.cache_entries)
+        assert.are.equal(1, manifest.queued)
+        assert.are.equal(1, manifest.wordcount_rows)
+        assert.are.equal(260, manifest.total_bytes)
+    end)
+
+    it("clean_source deletes folder sidecars and cache entries for one source only", function()
+        reset_root()
+        local base = spec_root .. "/news"
+        write_sized(base .. "/FeedA/a1.epub", 100)
+        write_sized(base .. "/FeedA/Title One.sdr/meta.txt", 30)
+        write_sized(base .. "/FeedB/b1.epub", 300)
+        local plugin = AlfaFeedSync:new({})
+        plugin:addSource({ name = "FeedA", fetch = function() return {} end })
+        plugin:addSource({ name = "FeedB", fetch = function() return {} end })
+        plugin.cache = {
+            { title = "A1", url = "https://x/a1", source = "FeedA" },
+            { title = "B1", url = "https://x/b1", source = "FeedB" },
+        }
+        plugin:remember_word_count("FeedA/a1.epub", "<p>one two three</p>")
+        local manifest = plugin:clean_source("FeedA", base)
+        assert.are.equal(1, manifest.epubs)
+        assert.are.equal(1, manifest.sidecars)
+        assert.are.equal(1, manifest.cache_entries)
+        assert.is_true(io.open(base .. "/FeedA/a1.epub", "r") == nil)
+        assert.is_true(io.open(base .. "/FeedB/b1.epub", "r") ~= nil)
+        assert.are.equal(1, #plugin.cache)
+        assert.are.equal("FeedB", plugin.cache[1].source)
+        assert.is_nil(plugin:reading_time_label("FeedA/a1.epub"))
+        local usage = plugin:storage_usage(base)
+        local feed_a
+        for _, row in ipairs(usage.sources) do
+            if row.name == "FeedA" then
+                feed_a = row
+            end
+        end
+        assert.is_true(feed_a ~= nil, "cleaned feed row disappeared from usage")
+        assert.are.equal(0, feed_a.bytes)
+        assert.are.equal(0, feed_a.count)
+    end)
+
+    it("storage usage of an empty library is zero", function()
+        reset_root()
+        local plugin = AlfaFeedSync:new({})
+        os.execute("mkdir -p '" .. spec_root .. "/news'")
+        local usage = plugin:storage_usage(spec_root .. "/news")
+        assert.are.equal(0, usage.total)
+        assert.are.equal(0, usage.count)
+        assert.are.equal(0, #usage.sources)
+    end)
+
+    it("formats byte sizes", function()
+        local plugin = AlfaFeedSync:new({})
+        assert.are.equal("0 B", plugin:_format_bytes(0))
+        assert.are.equal("512 B", plugin:_format_bytes(512))
+        assert.are.equal("1.0 KB", plugin:_format_bytes(1024))
+        assert.are.equal("1.5 KB", plugin:_format_bytes(1536))
+        assert.are.equal("1.0 MB", plugin:_format_bytes(1048576))
+        assert.are.equal("2.5 GB", plugin:_format_bytes(2684354560))
     end)
 
     it("word counts persist across instances", function()

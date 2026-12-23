@@ -522,14 +522,19 @@ function Row:onHold(_, ges)
 end
 
 local function fileIcon(icon_name, w, h, base_path)
-    if icon_name == "refresh" or icon_name == "funnel" then
+    local plugin_fallbacks = {
+        refresh = "cre.render.reload",
+        funnel = "appbar.menu",
+        storage = "info",
+        ["clean-cache"] = "cre.render.reload",
+    }
+    if plugin_fallbacks[icon_name] then
         local path = base_path and (base_path .. "/icons/" .. icon_name .. ".svg")
         local widget = path and makeImage(path, w, h)
         if widget then
             return widget
         end
-        local fallback = icon_name == "refresh" and "cre.render.reload" or "appbar.menu"
-        return IconWidget:new{ icon = fallback, width = w, height = h, alpha = true }
+        return IconWidget:new{ icon = plugin_fallbacks[icon_name], width = w, height = h, alpha = true }
     end
     return IconWidget:new{ icon = icon_name, width = w, height = h, alpha = true }
 end
@@ -682,6 +687,7 @@ local NewsScreen = InputContainer:extend{
     navbar_right = nil,
     footer_count = nil,
     footer_filter = nil,
+    footer_text = nil,
     show_parent = nil,
 }
 
@@ -798,13 +804,16 @@ function NewsScreen:build()
     }
     local count_widget, filter_widget
     local footer_inner = pager_group
-    if self.footer_filter then
+    if self.footer_filter or self.footer_text then
         local footer_total = self.footer_count or #all_items
         count_widget = TextWidget:new{
-            text = footer_total == 1 and _("1 article") or T(_("%1 articles"), footer_total),
+            text = self.footer_text
+                or (footer_total == 1 and _("1 article") or T(_("%1 articles"), footer_total)),
             face = Font:getFace("smallinfofont"),
         }
-        filter_widget = iconBtn("funnel", function() if self.on_filter then self.on_filter() end end, self)
+        filter_widget = self.footer_filter
+            and iconBtn("funnel", function() if self.on_filter then self.on_filter() end end, self)
+            or HorizontalSpan:new{ width = btn_size }
         local side_w = math.max(count_widget:getSize().w, btn_size)
         local inner_w = sw - pad * 2
         local left_section = LeftContainer:new{ dimen = Geom:new{ w = side_w, h = footer_h }, count_widget }
@@ -1842,6 +1851,7 @@ function AlfaFeed:makeScreen(title, items, opts)
         navbar_right = opts.navbar_right,
         footer_count = opts.footer_count,
         footer_filter = opts.footer_filter,
+        footer_text = opts.footer_text,
         compact_rows = opts.compact_rows,
         show_parent = self,
     }
@@ -1990,7 +2000,7 @@ function AlfaFeed:showSettings()
         { name = _("Feeds"), icon = "appbar.menu", issue = 29 },
         { name = _("Servers"), icon = "wifi", issue = 118 },
         { name = _("Fetch-time tag/category filtering"), icon = "appbar.search", issue = 26 },
-        { name = _("Storage"), icon = "info", issue = 24 },
+        { name = _("Storage"), icon = "storage", issue = 24 },
         { name = _("Credits & sponsorship"), icon = "star.full", issue = 28 },
     }
     local items = {}
@@ -2261,17 +2271,12 @@ function AlfaFeed:showStorage()
     end
     local items = {
         {
-            icon = "info",
-            title = _("Storage usage"),
-            callback = function()
-                UIManager:show(InfoMessage:new{
-                    text = T(_("%1: coming soon (issue #%2)"), _("Storage usage"), 24),
-                    timeout = 3,
-                })
-            end,
+            icon = "storage",
+            title = _("Feeds usage"),
+            callback = function() self:showStorageUsage(sync_plugin) end,
         },
         {
-            icon = "refresh",
+            icon = "clean-cache",
             title = _("Clean cache"),
             callback = function() self:confirmCleanCache(sync_plugin) end,
         },
@@ -2280,25 +2285,167 @@ function AlfaFeed:showStorage()
         items = items,
         show_parent = self,
         title = _("Storage"),
-        on_close = function()
+        on_back = function()
             if self.settings_widget then
                 UIManager:close(self.settings_widget)
                 self.settings_widget = nil
             end
             self:showSettings()
         end,
+        on_close = function()
+            if self.settings_widget then
+                UIManager:close(self.settings_widget)
+                self.settings_widget = nil
+            end
+            self:goHome()
+        end,
     }
     UIManager:show(self.settings_widget)
+end
+
+function AlfaFeed:showStorageUsage(sync_plugin)
+    sync_plugin = sync_plugin or self:loadSyncPlugin()
+    if not sync_plugin then
+        UIManager:show(InfoMessage:new{
+            text = _("AlfaFeed sync unavailable"),
+            timeout = 3,
+        })
+        return
+    end
+    local usage = sync_plugin:storage_usage(self.news_dir)
+    logger.info("AlfaFeed feeds usage", "total=" .. usage.total,
+        "sources=" .. #usage.sources, "articles=" .. usage.count)
+    local function count_label(count, bytes)
+        local size = sync_plugin:_format_bytes(bytes)
+        if count == 1 then
+            return T(_("%1 article · %2"), count, size)
+        end
+        return T(_("%1 articles · %2"), count, size)
+    end
+    local items = {}
+    if #usage.sources == 0 then
+        table.insert(items, { title = _("No articles downloaded") })
+    else
+        for _, row in ipairs(usage.sources) do
+            local meta = count_label(row.count, row.bytes)
+            local item = {
+                title = row.root and _("News folder") or row.name,
+                meta = meta,
+            }
+            if not row.root then
+                local source_name = row.name
+                item.callback = function() self:confirmCleanSource(sync_plugin, source_name) end
+            end
+            table.insert(items, item)
+        end
+    end
+    self:makeScreen(_("Feeds usage"), items, {
+        footer_text = count_label(usage.count, usage.total),
+        navbar_left = { { icon = "chevron.left", callback = function() self:_storageUsageBack() end } },
+        navbar_right = { { icon = "close", callback = function() self:goHome() end } },
+    })
+end
+
+function AlfaFeed:_storageUsageBack()
+    self:closeScreen()
+    self:showStorage()
+end
+
+local function bold_modal_title(text)
+    return TextWidget:new{
+        text = text,
+        face = Font:getFace("smallinfofontbold", 20),
+        alignment = "center",
+        max_width = math.floor(math.min(Screen:getWidth(), Screen:getHeight()) * 2 / 3),
+    }
+end
+
+local function close_modal(modal_dialog)
+    UIManager:close(modal_dialog)
+    UIManager:nextTick(function()
+        close_modal_backdrop(modal_dialog)
+        UIManager:forceRePaint()
+        UIManager:scheduleIn(0.2, function() UIManager:forceRePaint() end)
+    end)
+end
+
+function AlfaFeed:confirmCleanSource(sync_plugin, source_name)
+    local manifest = sync_plugin:source_deletion_manifest(source_name, self.news_dir)
+    local lines = {
+        T(_("%1 EPUB files (%2, embedded images included) will be deleted."),
+            manifest.epubs, sync_plugin:_format_bytes(manifest.epub_bytes)),
+    }
+    if manifest.sidecars > 0 then
+        table.insert(lines, T(_("%1 sidecar folders (%2) will be deleted."),
+            manifest.sidecars, sync_plugin:_format_bytes(manifest.sidecar_bytes)))
+    end
+    if manifest.other_files > 0 then
+        table.insert(lines, T(_("%1 other files (%2) will be deleted."),
+            manifest.other_files, sync_plugin:_format_bytes(manifest.other_bytes)))
+    end
+    if manifest.cache_entries > 0 then
+        table.insert(lines, T(_("%1 cached articles for this source will be removed."),
+            manifest.cache_entries))
+    end
+    if manifest.queued > 0 then
+        table.insert(lines, T(_("%1 queued articles will be removed."), manifest.queued))
+    end
+    local icon_size = math.floor(Size.item.height_large * 0.55)
+    local modal_rows = {}
+    for _, line in ipairs(lines) do
+        local row_children = {}
+        local icon_widget = self.path and makeImage(self.path .. "/icons/play.svg", icon_size, icon_size)
+        if icon_widget then
+            table.insert(row_children, icon_widget)
+            table.insert(row_children, HorizontalSpan:new{ width = Size.padding.small })
+        end
+        table.insert(row_children, TextBoxWidget:new{
+            text = line,
+            width = math.floor(math.min(Screen:getWidth(), Screen:getHeight()) * 2 / 3),
+            face = Font:getFace("smallinfofont"),
+        })
+        table.insert(modal_rows, HorizontalGroup:new{
+            align = "top",
+            unpack(row_children),
+        })
+    end
+    local ButtonDialog = require("ui/widget/buttondialog")
+    local dialog
+    dialog = ButtonDialog:new{
+        _added_widgets = {
+            bold_modal_title(T(_("Clean data from %1?"), source_name)),
+            VerticalSpan:new{ width = Size.padding.default },
+            VerticalGroup:new(modal_rows),
+        },
+        buttons = {
+            {
+                { text = _("Cancel"), icon = "close", callback = function()
+                    close_modal(dialog)
+                end },
+                { text = _("Delete"), icon = "trash", callback = function()
+                    UIManager:close(dialog)
+                    close_modal_backdrop(dialog)
+                    local deleted = sync_plugin:clean_source(source_name, self.news_dir)
+                    UIManager:show(InfoMessage:new{
+                        text = T(_("%1 EPUB files deleted (%2)."),
+                            deleted.epubs, sync_plugin:_format_bytes(deleted.total_bytes)),
+                        timeout = 3,
+                    })
+                    self:showStorageUsage(sync_plugin)
+                end },
+            },
+        },
+    }
+    show_modal(dialog)
 end
 
 function AlfaFeed:confirmCleanCache(sync_plugin)
     local ButtonDialog = require("ui/widget/buttondialog")
     local dialog
     dialog = ButtonDialog:new{
-        title = _("Clean cache?"),
-        title_align = "center",
-        use_info_style = false,
         _added_widgets = {
+            bold_modal_title(_("Clean cache?")),
+            VerticalSpan:new{ width = Size.padding.default },
             TextBoxWidget:new{
                 text = _("All cached articles and exported EPUB files will be deleted. "
                     .. "Your feeds stay configured, and the next sync fetches everything fresh."),
@@ -2309,8 +2456,7 @@ function AlfaFeed:confirmCleanCache(sync_plugin)
         buttons = {
             {
                 { text = _("Cancel"), icon = "close", callback = function()
-                    UIManager:close(dialog)
-                    close_modal_backdrop(dialog)
+                    close_modal(dialog)
                 end },
                 { text = _("Clean cache"), icon = "refresh", callback = function()
                     UIManager:close(dialog)
@@ -2387,10 +2533,9 @@ show_feedback_modal = function(title, text, on_ok)
     local ButtonDialog = require("ui/widget/buttondialog")
     local dialog
     dialog = ButtonDialog:new{
-        title = title,
-        title_align = "center",
-        use_info_style = false,
         _added_widgets = {
+            bold_modal_title(title),
+            VerticalSpan:new{ width = Size.padding.default },
             TextBoxWidget:new{
                 text = text,
                 width = math.floor(math.min(Screen:getWidth(), Screen:getHeight()) * 2 / 3),

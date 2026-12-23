@@ -62,13 +62,28 @@ function lfs_stub.attributes(path, attr)
     if attr == "modification" then
         return file_mtime[p]
     end
+    if attr == "size" then
+        local fh = io.open(p, "rb")
+        if fh then
+            local size = fh:seek("end")
+            fh:close()
+            return size
+        end
+        return nil
+    end
     if mode == nil then
         return nil
     end
     return { mode = mode, modification = file_mtime[p] or 0 }
 end
 function lfs_stub.dir(path)
-    local names = dir_children[strip_slash(path)] or {}
+    local registered = dir_children[strip_slash(path)] or {}
+    local names = {}
+    for _, name in ipairs(registered) do
+        if os.execute("test -e '" .. strip_slash(path) .. "/" .. name .. "'") == 0 then
+            table.insert(names, name)
+        end
+    end
     local i = 0
     return function()
         i = i + 1
@@ -1278,7 +1293,9 @@ check("storage row opens storage screen with usage and clean cache options", fun
     inst.settings_widget.items[5].callback()
     UIManager:flush()
     expect(inst.settings_widget.items ~= nil and #inst.settings_widget.items == 2, "storage items=" .. tostring(inst.settings_widget.items and #inst.settings_widget.items))
-    expect(inst.settings_widget.items[1].title == "Storage usage", "usage row " .. tostring(inst.settings_widget.items[1].title))
+    expect(inst.settings_widget.items[1].title == "Feeds usage", "usage row " .. tostring(inst.settings_widget.items[1].title))
+    expect(inst.settings_widget.items[1].icon == "storage", "usage row icon " .. tostring(inst.settings_widget.items[1].icon))
+    expect(inst.settings_widget.items[2].icon == "clean-cache", "clean row icon " .. tostring(inst.settings_widget.items[2].icon))
     expect(inst.settings_widget.items[2].title == "Clean cache", "clean row " .. tostring(inst.settings_widget.items[2].title))
     return true
 end)
@@ -1306,7 +1323,18 @@ check("clean cache confirm wipes files and cache, nothing removed before confirm
     local function find_dialog()
         local found_dialog = nil
         for _, e in ipairs(UIManager._window_stack) do
-            if e.widget.title == "Clean cache?" and e.widget.buttons then found_dialog = e.widget end
+            if e.widget.buttons then
+                local seen = {}
+                local function walk(node)
+                    if type(node) ~= "table" or seen[node] then return end
+                    seen[node] = true
+                    if node.text == "Clean cache?" then found_dialog = e.widget end
+                    for _, child in pairs(node) do
+                        if type(child) == "table" then walk(child) end
+                    end
+                end
+                walk(e.widget)
+            end
         end
         return found_dialog
     end
@@ -1318,7 +1346,7 @@ check("clean cache confirm wipes files and cache, nothing removed before confirm
     expect(not file_gone(tmpbase .. "/alfafeed_downloads/FeedA/One.epub"), "file removed before confirm")
     local dialog = find_dialog()
     expect(dialog ~= nil, "confirm dialog not shown")
-    expect(dialog.title_align == "center", "dialog title not centered: " .. tostring(dialog.title_align))
+    expect(dialog.title == nil, "clean cache title should be a custom bold widget, not ButtonDialog title")
     expect(dialog.icon == nil, "dialog carries an icon")
     dialog.buttons[1][1].callback()
     UIManager:flush()
@@ -1840,11 +1868,18 @@ check("editor persist with empty url shows feedback modal instead of silent retu
     UIManager:flush()
     local found = false
     for _, e in ipairs(UIManager._window_stack) do
-        local w = e.widget
-        if w._added_widgets and w._added_widgets[1] and w._added_widgets[1].text
-            and w._added_widgets[1].text:find("Feed URL is required", 1, true) then
-            found = true
+        local seen = {}
+        local function walk(node)
+            if type(node) ~= "table" or seen[node] then return end
+            seen[node] = true
+            if type(node.text) == "string" and node.text:find("Feed URL is required", 1, true) then
+                found = true
+            end
+            for _, child in pairs(node) do
+                if type(child) == "table" then walk(child) end
+            end
         end
+        walk(e.widget)
     end
     expect(found, "empty-url feedback modal not shown")
     local stored_after = 0
@@ -1887,7 +1922,20 @@ check("editor invalid url save leaves feedback modal on top", function()
     find_button(url_dialog, "Save").callback()
     UIManager:flush()
     local top = UIManager:getTopmostVisibleWidget()
-    expect(top ~= nil and top.title == "Could not save source",
+    local top_has_title = false
+    if top then
+        local seen = {}
+        local function walk_top(node)
+            if type(node) ~= "table" or seen[node] then return end
+            seen[node] = true
+            if node.text == "Could not save source" then top_has_title = true end
+            for _, child in pairs(node) do
+                if type(child) == "table" then walk_top(child) end
+            end
+        end
+        walk_top(top)
+    end
+    expect(top ~= nil and top_has_title,
         "feedback modal not on top after invalid save, top=" .. tostring(top and top.title))
     return true
 end)
@@ -1912,7 +1960,20 @@ check("server url save rejects bare garbage host and accepts lan ip", function()
     find_button(dialog, "Save").callback()
     UIManager:flush()
     local top = UIManager:getTopmostVisibleWidget()
-    expect(top ~= nil and top.title == "Invalid server URL",
+    local top_has_title = false
+    if top then
+        local seen = {}
+        local function walk_top2(node)
+            if type(node) ~= "table" or seen[node] then return end
+            seen[node] = true
+            if node.text == "Invalid server URL" then top_has_title = true end
+            for _, child in pairs(node) do
+                if type(child) == "table" then walk_top2(child) end
+            end
+        end
+        walk_top2(top)
+    end
+    expect(top ~= nil and top_has_title,
         "garbage host accepted without modal, top=" .. tostring(top and top.title)
         .. " url=" .. tostring(inst.server_account.url))
     expect(inst.server_account.url == "", "garbage host stored: " .. tostring(inst.server_account.url))
@@ -1921,7 +1982,20 @@ check("server url save rejects bare garbage host and accepts lan ip", function()
     find_button(dialog, "Save").callback()
     UIManager:flush()
     local unreachable_top = UIManager:getTopmostVisibleWidget()
-    expect(unreachable_top ~= nil and unreachable_top.title == "Server unreachable",
+    local unreachable_has_title = false
+    if unreachable_top then
+        local seen3 = {}
+        local function walk_top3(node)
+            if type(node) ~= "table" or seen3[node] then return end
+            seen3[node] = true
+            if node.text == "Server unreachable" then unreachable_has_title = true end
+            for _, child in pairs(node) do
+                if type(child) == "table" then walk_top3(child) end
+            end
+        end
+        walk_top3(unreachable_top)
+    end
+    expect(unreachable_top ~= nil and unreachable_has_title,
         "unreachable host saved without modal, top=" .. tostring(unreachable_top and unreachable_top.title)
         .. " url=" .. tostring(inst.server_account.url))
     expect(inst.server_account.url == "", "unreachable host stored: " .. tostring(inst.server_account.url))
@@ -2873,6 +2947,281 @@ check("harness sync logs warn on feed failure and info totals", function()
         "sync warn code missing: " .. patched_text(lines, "warn"))
     expect(patched_text(lines, "info"):find("sync done", 1, true) ~= nil,
         "sync info missing: " .. patched_text(lines, "info"))
+    return true
+end)
+
+local function register_sized_file(path, bytes)
+    local dir = path:match("^(.*)/[^/]+$")
+    os.execute("mkdir -p '" .. dir .. "'")
+    local fh = assert(io.open(path, "w"))
+    fh:write(string.rep("x", bytes))
+    fh:close()
+    file_mtime[path] = 4242
+    local parent = path:match("^(.*)/[^/]+$")
+    local name = path:match("[^/]+$")
+    dir_children[parent] = dir_children[parent] or {}
+    table.insert(dir_children[parent], name)
+end
+
+check("storage usage screen lists sources by size with total in footer", function()
+    UIManager:reset()
+    register_sized_file(tmpbase .. "/src/big.epub", 300)
+    local inst = new_instance(bfile)
+    inst.path = script_dir .. "/.."
+    inst:showStorage()
+    local scr = inst.settings_widget
+    expect(scr ~= nil and scr.items[1].title == "Feeds usage", "usage row missing")
+    scr.items[1].callback()
+    UIManager:flush()
+    local top = inst.screen_widget
+    expect(top ~= nil and top.items ~= nil, "usage screen not shown")
+    expect(top.items[1].title ~= "Total", "total row should not be listed: " .. tostring(top.items[1].title))
+    expect(top.footer_widgets ~= nil and top.footer_widgets.count ~= nil
+        and top.footer_widgets.count.text ~= nil
+        and top.footer_widgets.count.text:find("articles", 1, true) ~= nil,
+        "footer total text missing: " .. tostring(top.footer_widgets and top.footer_widgets.count and top.footer_widgets.count.text))
+    local src_idx, solo_idx
+    for i, item in ipairs(top.items) do
+        if item.title == "src" then src_idx = i end
+        if item.title == "solo" then solo_idx = i end
+    end
+    expect(src_idx ~= nil, "src usage row missing")
+    expect(solo_idx == nil or src_idx < solo_idx, "usage rows not sorted by size desc")
+    expect(top.items[src_idx].meta ~= nil and top.items[src_idx].meta:find("articles", 1, true) ~= nil,
+        "src usage meta missing: " .. tostring(top.items[src_idx].meta))
+    return true
+end)
+
+check("storage usage lists configured feeds at zero when library empty", function()
+    UIManager:reset()
+    os.execute("mkdir -p '" .. tmpbase .. "/emptydir'")
+    dirset[tmpbase .. "/emptydir"] = true
+    dir_children[tmpbase .. "/emptydir"] = {}
+    local inst = new_instance(bfile)
+    inst.path = script_dir .. "/.."
+    inst.news_dir = tmpbase .. "/emptydir/"
+    inst:showStorage()
+    inst.settings_widget.items[1].callback()
+    UIManager:flush()
+    local top = inst.screen_widget
+    expect(top ~= nil and top.items ~= nil and top.items[1].title ~= "Total",
+        "zero-library should have no total row: " .. tostring(top and top.items and top.items[1] and top.items[1].title))
+    expect(top.footer_widgets ~= nil and top.footer_widgets.count ~= nil
+        and top.footer_widgets.count.text ~= nil
+        and top.footer_widgets.count.text:find("0 articles", 1, true) ~= nil,
+        "zero-library footer total missing: " .. tostring(top.footer_widgets and top.footer_widgets.count and top.footer_widgets.count.text))
+    local hn_meta
+    for _, item in ipairs(top.items) do
+        if item.title == "HN" then
+            hn_meta = item.meta
+        end
+    end
+    expect(hn_meta ~= nil and hn_meta:find("0 articles", 1, true) ~= nil,
+        "configured feed missing at zero: " .. tostring(hn_meta))
+    return true
+end)
+
+check("storage usage shows empty state when no feeds configured", function()
+    UIManager:reset()
+    os.execute("mkdir -p '" .. tmpbase .. "/emptydir'")
+    dirset[tmpbase .. "/emptydir"] = true
+    dir_children[tmpbase .. "/emptydir"] = {}
+    local inst = new_instance(bfile)
+    inst.path = script_dir .. "/.."
+    inst.news_dir = tmpbase .. "/emptydir/"
+    local sync = inst:loadSyncPlugin()
+    sync.sources = {}
+    inst.loadSyncPlugin = function() return sync end
+    inst:showStorage()
+    inst.settings_widget.items[1].callback()
+    UIManager:flush()
+    local top = inst.screen_widget
+    expect(top ~= nil and top.items ~= nil and top.items[1].title == "No articles downloaded",
+        "empty usage state missing: " .. tostring(top and top.items and top.items[1] and top.items[1].title))
+    return true
+end)
+
+local function collect_icons(root)
+    local icons = {}
+    local seen = {}
+    local function walk(node)
+        if type(node) ~= "table" or seen[node] then
+            return
+        end
+        seen[node] = true
+        if type(node.icon) == "string" then
+            icons[node.icon] = true
+        end
+        for _, child in pairs(node) do
+            if type(child) == "table" then
+                walk(child)
+            end
+        end
+    end
+    walk(root)
+    return icons
+end
+
+check("storage usage screen has back and close, no center or funnel buttons, footer total only", function()
+    UIManager:reset()
+    local inst = new_instance(bfile)
+    inst.path = script_dir .. "/.."
+    inst:showStorage()
+    inst.settings_widget.items[1].callback()
+    UIManager:flush()
+    local top = inst.screen_widget
+    expect(top ~= nil and top.items ~= nil, "usage screen not shown")
+    local icons = collect_icons(top)
+    expect(icons["chevron.left"] == true, "back chevron missing from usage navbar")
+    expect(icons["close"] == true, "close button missing from usage navbar")
+    expect(not icons["refresh"] and not icons["appbar.search"] and not icons["appbar.settings"]
+        and not icons["funnel"], "center or funnel buttons still present on usage screen")
+    expect(top.footer_widgets ~= nil and top.footer_widgets.count ~= nil
+        and top.footer_widgets.count.text ~= nil
+        and top.footer_widgets.count.text:find("articles", 1, true) ~= nil,
+        "footer should carry total text only")
+    expect(top.navbar_left ~= nil and top.navbar_left[1] ~= nil and top.navbar_left[1].icon == "chevron.left",
+        "navbar left is not the back chevron")
+    expect(top.navbar_right ~= nil and top.navbar_right[1] ~= nil and top.navbar_right[1].icon == "close",
+        "navbar right is not the close button")
+    top.navbar_right[1].callback()
+    UIManager:flush()
+    expect(inst.screen_widget ~= nil and inst.screen_widget ~= top and inst.settings_widget == nil,
+        "close button did not land on AlfaFeed home in one tap")
+    inst:showStorage()
+    inst.settings_widget.items[1].callback()
+    UIManager:flush()
+    top = inst.screen_widget
+    expect(top ~= nil and top.items ~= nil, "usage screen not reshown for back test")
+    top.navbar_left[1].callback()
+    UIManager:flush()
+    expect(inst.screen_widget == nil, "usage screen still open after one back tap")
+    expect(inst.settings_widget ~= nil and inst.settings_widget.items ~= nil
+        and inst.settings_widget.items[1].title == "Feeds usage",
+        "back tap did not land on the storage screen in one tap")
+    return true
+end)
+
+check("clean data modal cancel repaints the underlying screen", function()
+    UIManager:reset()
+    local inst = new_instance(bfile)
+    inst.path = script_dir .. "/.."
+    inst:showStorage()
+    inst.settings_widget.items[1].callback()
+    UIManager:flush()
+    local top = inst.screen_widget
+    local src_item
+    for _, item in ipairs(top.items) do
+        if item.title == "src" then
+            src_item = item
+        end
+    end
+    expect(src_item ~= nil and src_item.callback ~= nil, "src row has no tap callback")
+    src_item.callback()
+    UIManager:flush()
+    local dialog = UIManager:getTopmostVisibleWidget()
+    expect(dialog ~= nil, "clean modal not shown")
+    local repaints = 0
+    local original_repaint = UIManager.forceRePaint
+    UIManager.forceRePaint = function() repaints = repaints + 1 end
+    find_button(dialog, "Cancel").callback()
+    UIManager:flush()
+    UIManager.forceRePaint = original_repaint
+    expect(repaints >= 1, "cancel did not repaint after close")
+    expect(inst.screen_widget == top, "usage screen changed after cancel")
+    return true
+end)
+
+check("tap source opens delete confirm modal with manifest and confirm cleans it", function()
+    UIManager:reset()
+    local inst = new_instance(bfile)
+    inst.path = script_dir .. "/.."
+    local sync0 = inst:loadSyncPlugin()
+    sync0:addSource({ name = "src", fetch = function() return {} end })
+    inst.loadSyncPlugin = function() return sync0 end
+    inst:showStorage()
+    inst.settings_widget.items[1].callback()
+    UIManager:flush()
+    local top = inst.screen_widget
+    local src_item
+    for _, item in ipairs(top.items) do
+        if item.title == "src" then
+            src_item = item
+        end
+    end
+    expect(src_item ~= nil and src_item.callback ~= nil, "src row has no tap callback")
+    src_item.callback()
+    UIManager:flush()
+    local dialog = UIManager:getTopmostVisibleWidget()
+    expect(dialog ~= nil and dialog.title == nil,
+        "clean confirm should use a custom bold title widget, not ButtonDialog title")
+    local texts = {}
+    local play_icons = 0
+    local seen = {}
+    local function walk_body(node)
+        if type(node) ~= "table" or seen[node] then
+            return
+        end
+        seen[node] = true
+        if type(node.text) == "string" then
+            table.insert(texts, node.text)
+        end
+        if type(node.file) == "string" and node.file:match("icons/play%.svg$") then
+            play_icons = play_icons + 1
+        end
+        for _, child in pairs(node) do
+            if type(child) == "table" then
+                walk_body(child)
+            end
+        end
+    end
+    walk_body(dialog)
+    local body = table.concat(texts, "\n")
+    expect(body:find("Clean data from src?", 1, true) ~= nil, "modal title text missing: " .. body)
+    expect(body:find("EPUB", 1, true) ~= nil, "modal does not name EPUB files: " .. body)
+    expect(play_icons >= 1, "modal lines missing play icon prefix")
+    find_button(dialog, "Delete").callback()
+    UIManager:flush()
+    local fh = io.open(tmpbase .. "/src/big.epub", "r")
+    expect(fh == nil, "src epub still present after confirm")
+    if fh then fh:close() end
+    local refreshed = inst.screen_widget
+    expect(refreshed ~= nil and refreshed.items ~= nil, "usage screen not refreshed after delete")
+    local src_after
+    for _, item in ipairs(refreshed.items) do
+        if item.title == "src" then
+            src_after = item
+        end
+    end
+    expect(src_after ~= nil and src_after.meta ~= nil and src_after.meta:find("0 articles", 1, true) ~= nil,
+        "cleaned src row should remain at zero, got: " .. tostring(src_after and src_after.meta))
+    return true
+end)
+
+check("storage screen close goes home in one tap, chevron back goes to settings", function()
+    UIManager:reset()
+    local inst = new_instance(bfile)
+    inst.path = script_dir .. "/.."
+    inst:showSettings()
+    inst.settings_widget.items[5].callback()
+    UIManager:flush()
+    local storage_screen = inst.settings_widget
+    expect(storage_screen ~= nil and storage_screen.items ~= nil
+        and storage_screen.items[1].title == "Feeds usage", "storage screen missing")
+    storage_screen.on_close()
+    UIManager:flush()
+    expect(inst.settings_widget == nil, "storage close did not dismiss the storage screen")
+    expect(inst.screen_widget ~= nil, "storage close did not land on AlfaFeed home")
+    inst:showSettings()
+    inst.settings_widget.items[5].callback()
+    UIManager:flush()
+    local again = inst.settings_widget
+    expect(again ~= nil and again.on_back ~= nil, "storage chevron back handler missing")
+    again.on_back()
+    UIManager:flush()
+    expect(inst.settings_widget ~= nil and inst.settings_widget.items ~= nil
+        and inst.settings_widget.items[1].title == "Article expiration",
+        "chevron back did not land on the main settings list")
     return true
 end)
 
