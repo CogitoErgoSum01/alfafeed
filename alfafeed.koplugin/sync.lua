@@ -400,6 +400,20 @@ function AlfaFeedSync:reading_time_label(relpath)
     return minutes .. " min read"
 end
 
+function AlfaFeedSync:_log(level, ...)
+    local _ = self
+    local logger = runtime_require("logger")
+    local fn = logger and logger[level]
+    if type(fn) ~= "function" then
+        return
+    end
+    local parts = {}
+    for i = 1, select("#", ...) do
+        table.insert(parts, tostring(select(i, ...)))
+    end
+    fn(table.concat(parts, " "))
+end
+
 function AlfaFeedSync:backfill_word_counts()
     self:load_word_counts()
     for _, article in ipairs(self.cache or {}) do
@@ -530,6 +544,7 @@ function AlfaFeedSync:save_source_edit(source_url, name, url, enabled, fetch_ima
     end
     target.opml_url = target.opml_url or source_url
     self:save_source_overrides()
+    self:_log("dbg", "AlfaFeed source saved:", valid_name)
     return true
 end
 
@@ -563,6 +578,7 @@ function AlfaFeedSync:add_source(name, url, enabled, fetch_images, opts)
     end
     self:addSource(source)
     self:save_source_overrides()
+    self:_log("dbg", "AlfaFeed source saved:", valid_name)
     return true
 end
 
@@ -576,6 +592,7 @@ function AlfaFeedSync:import_feeds(entries)
             skipped = skipped + 1
         end
     end
+    self:_log("info", "AlfaFeed OPML import", "added=" .. added, "skipped=" .. skipped)
     return added, skipped
 end
 
@@ -848,7 +865,9 @@ function AlfaFeedSync:fetch_raw(url, timeout_s, opts)
     if not ok or code ~= 200 then
         return nil, tostring(status or code or "request failed")
     end
-    return table.concat(sink)
+    local payload = table.concat(sink)
+    self:_log("dbg", "AlfaFeed fetch ok:", url, "bytes=" .. #payload)
+    return payload
 end
 
 local function greader_url_encode(value)
@@ -1000,12 +1019,14 @@ function AlfaFeedSync:_greader_auth()
 end
 
 function AlfaFeedSync:_greader_request_raw(method, path, params, body)
+    self:_log("dbg", "AlfaFeed server request:", method, path)
     local account = self:_greader_account()
     if not account then
         return nil, "server account not configured"
     end
     local token, err = self:_greader_auth()
     if not token then
+        self:_log("warn", "AlfaFeed server request failed:", path, tostring(err))
         return nil, err
     end
     account = self:_greader_account() or account
@@ -1041,6 +1062,9 @@ function AlfaFeedSync:_greader_request_raw(method, path, params, body)
             account = self:_greader_account() or account
             resp, req_err = attempt(fresh)
         end
+    end
+    if not resp then
+        self:_log("warn", "AlfaFeed server request failed:", path, tostring(req_err))
     end
     return resp, req_err
 end
@@ -1178,6 +1202,7 @@ function AlfaFeedSync:_fetch_account_source(source)
             break
         end
     end
+    self:_log("dbg", "AlfaFeed account fetch:", source.name or "?", "items=" .. #articles)
     return self:_cap_fetched(articles, source.max_per_feed)
 end
 
@@ -1491,6 +1516,15 @@ function AlfaFeedSync:sync_read_state(export_dir)
         end
     end
     self:save_cache()
+    if marks_err then
+        self:_log("warn", "AlfaFeed read-state sync send failed:", tostring(marks_err))
+    end
+    if read_ids_error then
+        self:_log("warn", "AlfaFeed read-state sync ids failed:", tostring(read_ids_error))
+    end
+    self:_log("info", "AlfaFeed read-state sync",
+        "sent=" .. tostring(marks_sent), "pending=" .. marks_pending,
+        "marked=" .. read_marked)
     return {
         read_marks_sent = marks_sent,
         read_marks_error = marks_err,
@@ -1631,6 +1665,7 @@ function AlfaFeedSync:fetch_feed(url, source_name, opts)
         return {}, err
     end
     local articles = self:parse_feed(xml, source_name, opts.date_preference)
+    self:_log("dbg", "AlfaFeed parse:", source_name, "items=" .. #articles)
     return self:_cap_fetched(articles, opts.max_per_feed)
 end
 
@@ -1836,6 +1871,7 @@ function AlfaFeedSync:sync(export_dir, progress_cb)
         if source.enabled ~= false and source.fetch then
             self:_report(progress_cb, "Fetching", source.name or source.url or "?",
                 source_i, #self.sources, images_fetched, images_failed, source.name or "")
+            self:_log("dbg", "AlfaFeed sync feed start:", source.name or source.url or "?")
             local ok, result, err = pcall(source.fetch)
             if ok and type(result) == "table" and err == nil then
                 fetched_total = fetched_total + #result
@@ -1846,6 +1882,9 @@ function AlfaFeedSync:sync(export_dir, progress_cb)
                         table.insert(new_articles, article)
                     end
                 end
+                self:_log("dbg", "AlfaFeed sync feed done:", source.name or "?",
+                    "fetched=" .. #result, "stored=" .. #new_articles,
+                    "dropped=" .. (#result - #new_articles))
                 self:_note_fetch_outcome(source, #result)
                 if source.fetch_images ~= false then
                     local counts = self:fetch_source_images(source, new_articles, progress_cb)
@@ -1853,9 +1892,14 @@ function AlfaFeedSync:sync(export_dir, progress_cb)
                     images_failed = images_failed + counts.failed
                     images_skipped = images_skipped + counts.skipped
                     self._image_totals = { fetched = images_fetched, failed = images_failed }
+                    self:_log("dbg", "AlfaFeed images:", source.name or "?",
+                        "fetched=" .. counts.fetched, "failed=" .. counts.failed,
+                        "skipped=" .. counts.skipped)
                 end
             else
                 failed = failed + 1
+                self:_log("warn", "AlfaFeed sync feed failed:", source.name or source.url or "?",
+                    tostring(err or result or "fetch failed"))
                 table.insert(failures, {
                     name = source.name or source.url or "?",
                     err = tostring(err or result or "fetch failed"),
@@ -1871,6 +1915,11 @@ function AlfaFeedSync:sync(export_dir, progress_cb)
     self:backfill_word_counts()
     self:_cleanup_pending_images()
     self._sync_partial = nil
+    self:_log("info", "AlfaFeed sync done",
+        "fetched=" .. fetched_total, "added=" .. #added_articles,
+        "exported=" .. exported, "total=" .. #self.cache, "failed=" .. failed,
+        "images_fetched=" .. images_fetched, "images_failed=" .. images_failed,
+        "images_skipped=" .. images_skipped)
     return {
         added = #added_articles,
         fetched = fetched_total,
@@ -1912,13 +1961,16 @@ function AlfaFeedSync:export_articles(articles, export_dir, progress_cb)
         self:_report(progress_cb, "Building", article.title or "", i, #articles,
             totals.fetched or 0, totals.failed or 0, article.source or "")
         local path = self:epub_path(article, export_dir)
-        if path and self:buildEPUB({ article }, path) then
+        local built = path and self:buildEPUB({ article }, path)
+        if built then
             exported = exported + 1
             local relpath = self:epub_relpath(article)
             self:remember_word_count(relpath, article.content_html or article.summary)
             if self._sync_partial then
                 table.insert(self._sync_partial.built, path)
             end
+        else
+            self:_log("err", "AlfaFeed export failed:", tostring(path or article.title or "?"))
         end
     end
     self:save_word_counts()
@@ -2151,6 +2203,9 @@ function AlfaFeedSync:clean_cache(export_dir)
     self.offline_queue = {}
     self.digest_count = 3
     self:save_cache()
+    self:_log("info", "AlfaFeed clean cache",
+        "articles=" .. counts.articles, "queued=" .. counts.queued,
+        "files=" .. counts.files, "dirs=" .. counts.dirs)
     return counts
 end
 

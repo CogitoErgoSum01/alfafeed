@@ -1021,6 +1021,115 @@ describe("alfafeed", function()
         assert.are.equal("3 min read", reader:reading_time_label("HN/Post.epub"))
     end)
 
+    local function install_capture_logger()
+        local lines = {}
+        local capture = {}
+        for _, level in ipairs({ "dbg", "info", "warn", "err" }) do
+            capture[level] = function(...)
+                local parts = {}
+                for i = 1, select("#", ...) do
+                    table.insert(parts, tostring(select(i, ...)))
+                end
+                table.insert(lines, { level = level, text = table.concat(parts, " ") })
+            end
+        end
+        package.loaded["logger"] = capture
+        package.preload["logger"] = function() return capture end
+        return lines, capture
+    end
+
+    local function restore_logger()
+        package.loaded["logger"] = nil
+        package.preload["logger"] = nil
+    end
+
+    local function log_text(lines, level)
+        local out = {}
+        for _, line in ipairs(lines) do
+            if line.level == level then
+                table.insert(out, line.text)
+            end
+        end
+        return table.concat(out, "\n")
+    end
+
+    it("sync warns with feed name and code when a feed fails", function()
+        local lines = install_capture_logger()
+        local plugin = AlfaFeedSync:new({})
+        plugin:addSource({ name = "BrokenFeed", fetch = function() return nil, "HTTP 404" end })
+        plugin:sync()
+        restore_logger()
+        assert.is_true(log_text(lines, "warn"):find("BrokenFeed", 1, true) ~= nil)
+        assert.is_true(log_text(lines, "warn"):find("404", 1, true) ~= nil)
+    end)
+
+    it("sync logs info totals on a clean sync", function()
+        local lines = install_capture_logger()
+        local plugin = AlfaFeedSync:new({})
+        plugin.export_dir = "/tmp/news-test-log"
+        plugin.buildEPUB = function(_, _, path)
+            local fh = assert(io.open(path, "w"))
+            fh:write("epub")
+            fh:close()
+            return true
+        end
+        plugin:addSource({ fetch = function()
+            return { { title = "One", url = "https://x/1", source = "FeedA",
+                       content_html = "<p>body text here</p>" } }
+        end })
+        plugin:sync()
+        restore_logger()
+        local info = log_text(lines, "info")
+        assert.is_true(info:find("added=1", 1, true) ~= nil, info)
+        assert.is_true(info:find("exported=1", 1, true) ~= nil, info)
+        assert.is_true(info:find("failed=0", 1, true) ~= nil, info)
+    end)
+
+    it("export writer failure logs err with article path", function()
+        local lines = install_capture_logger()
+        local plugin = AlfaFeedSync:new({})
+        plugin.buildEPUB = function() return false end
+        plugin:export_articles(
+            { { title = "X", url = "https://x/1", source = "FeedA" } }, "/tmp/news-test-log")
+        restore_logger()
+        assert.is_true(log_text(lines, "err"):find("/tmp/news-test-log/FeedA/X.epub", 1, true) ~= nil)
+    end)
+
+    it("fetch_feed logs parse count at dbg", function()
+        local lines = install_capture_logger()
+        local plugin = AlfaFeedSync:new({})
+        plugin:fetch_feed("https://x/feed", "HN")
+        restore_logger()
+        assert.is_true(log_text(lines, "dbg"):find("items=1", 1, true) ~= nil)
+    end)
+
+    it("sync works when the logger module errors on load", function()
+        package.loaded["logger"] = nil
+        package.preload["logger"] = function() error("logger unavailable") end
+        local plugin = AlfaFeedSync:new({})
+        local articles = plugin:fetch_feed("https://x/feed", "HN")
+        restore_logger()
+        assert.are.equal(1, #articles)
+    end)
+
+    it("clean_cache logs info counts", function()
+        local lines = install_capture_logger()
+        local plugin = AlfaFeedSync:new({})
+        plugin.cache = { { title = "A", url = "https://x/a", source = "FeedA" } }
+        plugin:clean_cache(spec_root .. "/exports")
+        restore_logger()
+        assert.is_true(log_text(lines, "info"):find("articles=1", 1, true) ~= nil)
+    end)
+
+    it("read-state sync warns and infos without a server account", function()
+        local lines = install_capture_logger()
+        local plugin = AlfaFeedSync:new({})
+        plugin:sync_read_state("/tmp/news-test")
+        restore_logger()
+        assert.is_true(log_text(lines, "warn"):find("read-state", 1, true) ~= nil)
+        assert.is_true(log_text(lines, "info"):find("read-state", 1, true) ~= nil)
+    end)
+
     it("word counts persist across instances", function()
         reset_root()
         local plugin = AlfaFeedSync:new({})

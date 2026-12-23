@@ -2772,6 +2772,97 @@ check("reading time label shows in list and blog meta when count stored", functi
     return true
 end)
 
+local function patch_logger()
+    local L = require("logger")
+    local lines = {}
+    local saved = {}
+    for _, level in ipairs({ "dbg", "info", "warn", "err" }) do
+        saved[level] = L[level]
+        L[level] = function(...)
+            local parts = {}
+            for i = 1, select("#", ...) do
+                table.insert(parts, tostring(select(i, ...)))
+            end
+            table.insert(lines, { level = level, text = table.concat(parts, " ") })
+        end
+    end
+    local function restore()
+        for level, fn in pairs(saved) do
+            L[level] = fn
+        end
+    end
+    return lines, restore
+end
+
+local function patched_text(lines, level)
+    local out = {}
+    for _, line in ipairs(lines) do
+        if line.level == level then
+            table.insert(out, line.text)
+        end
+    end
+    return table.concat(out, "\n")
+end
+
+check("open article logs dbg path", function()
+    UIManager:reset()
+    ReaderUIStub.opened = nil
+    local inst = new_instance(bfile)
+    inst.path = script_dir .. "/.."
+    inst.settings = {
+        _data = {},
+        readSetting = function(self, key) return self._data[key] end,
+        saveSetting = function(self, key, value) self._data[key] = value end,
+        flush = function() end,
+    }
+    local lines, restore = patch_logger()
+    inst:openArticle(afile)
+    UIManager:flush()
+    restore()
+    expect(ReaderUIStub.opened == afile, "openArticle did not open a.epub")
+    expect(patched_text(lines, "dbg"):find("a.epub", 1, true) ~= nil,
+        "open article dbg missing: " .. patched_text(lines, "dbg"))
+    return true
+end)
+
+check("opml import logs info counts", function()
+    UIManager:reset()
+    local inst = new_instance(bfile)
+    inst.path = script_dir .. "/.."
+    local sync = inst:loadSyncPlugin()
+    local lines, restore = patch_logger()
+    local added, skipped = sync:import_feeds({ { name = "LogFeed", url = "https://x/logfeed" } })
+    restore()
+    expect(added == 1 and skipped == 0, "import counts " .. tostring(added) .. "/" .. tostring(skipped))
+    expect(patched_text(lines, "info"):find("OPML import", 1, true) ~= nil,
+        "import info missing: " .. patched_text(lines, "info"))
+    return true
+end)
+
+check("harness sync logs warn on feed failure and info totals", function()
+    UIManager:reset()
+    local inst = new_instance(bfile)
+    inst.path = script_dir .. "/.."
+    local sync = inst:loadSyncPlugin()
+    sync.sources = {}
+    sync.buildEPUB = function() return true end
+    sync:addSource({ name = "LogBroken", fetch = function() return nil, "HTTP 500" end })
+    sync:addSource({ name = "LogGood", fetch_images = false, fetch = function()
+        return { { title = "T", url = "https://x/t", source = "LogGood", content_html = "<p>b</p>" } }
+    end })
+    local lines, restore = patch_logger()
+    local result = sync:sync(tmpbase .. "/lognews/")
+    restore()
+    expect(result.failed == 1, "expected one failed feed, got " .. tostring(result.failed))
+    expect(patched_text(lines, "warn"):find("LogBroken", 1, true) ~= nil,
+        "sync warn missing: " .. patched_text(lines, "warn"))
+    expect(patched_text(lines, "warn"):find("500", 1, true) ~= nil,
+        "sync warn code missing: " .. patched_text(lines, "warn"))
+    expect(patched_text(lines, "info"):find("sync done", 1, true) ~= nil,
+        "sync info missing: " .. patched_text(lines, "info"))
+    return true
+end)
+
 print(string.format("passes=%d failures=%d", passes, failures))
 os.execute("rm -rf " .. tmpbase)
 if failures > 0 then os.exit(1) end

@@ -79,3 +79,26 @@ Notes:
   two full collections. Desktop baseline (120 synthetic EPUBs,
   warm cache): full extraction for every article took ~0.03-0.05 s of
   archive work; the lazy scan plus first page took ~0.002 s.
+
+## Logging
+
+Sync and account operations log through KOReader's `logger` module
+into the KOReader crash log; there is no plugin log file. Lines are
+loaded with a nil guard, so sync behaves identically when the logger
+module is unavailable. Levels in use:
+
+- `dbg`: per-feed start, fetch byte count, parse count, per-feed
+  fetched/stored/dropped counts, per-source image counts, server
+  request method+path, account fetch item count, source saves,
+  article opens. Suppressed unless KOReader debug logging is on.
+- `info`: final sync totals, read-state sync counts, OPML import
+  counts, clean cache counts, server connection result.
+- `warn`: feed failures (name + error/code), server request
+  failures (path + error), read-state pull/send failures, image
+  fetch failures, failed server connection test.
+- `err`: EPUB export failures, with the article path.
+
+Log lines carry names, paths, counts and codes only. Passwords,
+tokens, auth headers, article content and search text are never
+logged. When reporting a sync problem, attach the KOReader crash
+log covering the sync run.

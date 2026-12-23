@@ -435,6 +435,63 @@ describe("greader account transport", function()
         end)
     end)
 
+    describe("request logging", function()
+        local function install_capture()
+            local lines = {}
+            local capture = {}
+            for _, level in ipairs({ "dbg", "info", "warn", "err" }) do
+                capture[level] = function(...)
+                    local parts = {}
+                    for i = 1, select("#", ...) do
+                        table.insert(parts, tostring(select(i, ...)))
+                    end
+                    table.insert(lines, { level = level, text = table.concat(parts, " ") })
+                end
+            end
+            package.loaded["logger"] = capture
+            package.preload["logger"] = function() return capture end
+            return lines
+        end
+
+        local function restore()
+            package.loaded["logger"] = nil
+            package.preload["logger"] = nil
+        end
+
+        local function text_of(lines, level)
+            local out = {}
+            for _, line in ipairs(lines) do
+                if line.level == level then
+                    table.insert(out, line.text)
+                end
+            end
+            return table.concat(out, "\n")
+        end
+
+        it("logs dbg request line without credentials on success", function()
+            local lines = install_capture()
+            local inst = account_sync()
+            route_body = "Auth=tok123"
+            local body = inst:_greader_request_raw("GET", "reader/api/0/token", nil, nil)
+            restore()
+            assert.is_true(tostring(body):find("tok123", 1, true) ~= nil)
+            local all = text_of(lines, "dbg") .. text_of(lines, "info") .. text_of(lines, "warn")
+            assert.is_true(all:find("reader/api/0/token", 1, true) ~= nil, all)
+            assert.is_true(all:find("secret", 1, true) == nil, all)
+        end)
+
+        it("warns with path when a server request fails", function()
+            local lines = install_capture()
+            local inst = account_sync()
+            route_fail_when = "subscription/list"
+            route_body = "{}"
+            inst:_greader_request("reader/api/0/subscription/list", { output = "json" })
+            restore()
+            local warn = text_of(lines, "warn")
+            assert.is_true(warn:find("subscription/list", 1, true) ~= nil, warn)
+        end)
+    end)
+
     describe("opml import", function()
         it("marks imported sources with opml origin", function()
             local inst = new_sync()
