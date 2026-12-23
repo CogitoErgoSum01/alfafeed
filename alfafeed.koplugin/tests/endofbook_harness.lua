@@ -833,6 +833,24 @@ check("feed5 feeds list meta marks broken sources", function()
     return true
 end)
 
+check("feeds close button returns home instead of closing plugin", function()
+    UIManager:reset()
+    write_test_opml()
+    local inst = new_instance(bfile)
+    inst.path = script_dir .. "/.."
+    local home_called, closed = false, false
+    inst.showAllArticles = function() home_called = true end
+    inst.closeScreen = function() closed = true end
+    inst:showFeedManager()
+    local scr = inst.screen_widget
+    expect(scr.close_button ~= nil, "feeds screen close button missing")
+    home_called, closed = false, false
+    scr.close_button.callback()
+    expect(home_called, "feeds close did not return home")
+    expect(not closed, "feeds close closed the plugin")
+    return true
+end)
+
 check("feed5 display flags hide title in rows", function()
     UIManager:reset()
     os.execute("mkdir -p " .. tmpbase .. "/alfafeed")

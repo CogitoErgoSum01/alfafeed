@@ -2776,7 +2776,7 @@ function AlfaFeed:showFeedManager()
         },
         navbar_right = {
             { icon = "plus", callback = function() self:_showAddFeedChooser(sync_plugin) end },
-            { icon = "close", id = "close", callback = function() self:closeScreen() end },
+            { icon = "close", id = "close", callback = function() self:showAllArticles() end },
         },
     })
 end
