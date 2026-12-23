@@ -60,20 +60,9 @@
 
 ## Installation
 
-- The easiest way to install it is via Storefront or ZenPM: search for AlfaFeed and fetch the plugin from there.
+- The easiest way to install it is via [Storefront](https://github.com/ultimatejimmy/storefront.koplugin) or [ZenPM](https://github.com/xZenLabs/zen-pm): search for AlfaFeed and fetch the plugin from there.
 - Alternatively, download the latest release zip from [GitHub Releases](https://github.com/bytesofjose/alfafeed/releases), unzip it, and drop the `alfafeed.koplugin` folder directly into KOReader's `plugins` folder (`koreader/plugins/` on a device, `~/.config/koreader/plugins/` on desktop). Restart KOReader, then open AlfaFeed.
 - Release channels are published on GitHub Releases and visible in Storefront's Versions tab: **Stable** for normal use, **Beta** for wider testing before a stable release, and **Nightly** rebuilt from `main` on every push for testers only.
-
-## ZenOS navbar tab
-
-On ZenOS/ZenUI, AlfaFeed can live in the file browser navbar like a built-in destination:
-
-1. Go to **Settings > Interface > Navbar > Tabs** and tap **Add**.
-2. In the add sheet, choose **Plugin Menu** (the Plugin tab type).
-3. Pick **AlfaFeed** in the plugin picker.
-4. Tap the AlfaFeed tab in the navbar to open the article list; close it (the X button) to return to the file browser.
-
-This needs a ZenOS/ZenUI build with custom navbar tabs (verified on ZenOS 4.4.1). On plain KOReader nothing changes: open AlfaFeed from the menu as usual. The logo also appears in the AlfaFeed screen header; KOReader's plugin manager and the Storefront/ZenPM listings do not accept plugin-supplied icons, so no logo appears there.
 
 ## Troubleshooting
 
