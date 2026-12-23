@@ -150,7 +150,7 @@ UIManager.scheduleIn = function(a, b, c)
     local fn = c or b
     table.insert(UIManager._queue, fn)
 end
-function UIManager:setDirty() end
+function UIManager:setDirty(widget) self._dirty_widget = widget end
 function UIManager:forceRePaint() end
 function UIManager:step()
     local fn = table.remove(self._queue, 1)
@@ -934,6 +934,12 @@ check("form toggle flips in place without rebuild and persists", function()
     local stored = sync.source_overrides["https://x/typed-toggle"]
     expect(stored ~= nil, "source not stored after save")
     expect(stored.enabled == (not initial_enabled), "toggled enabled state not persisted")
+    UIManager._dirty_widget = nil
+    form.on_toggle_fetch_images()
+    expect(UIManager._dirty_widget == form, "fetch toggle does not dirty top-level form")
+    UIManager._dirty_widget = nil
+    form.on_toggle_enabled()
+    expect(UIManager._dirty_widget == form, "enabled toggle does not dirty top-level form")
     return true
 end)
 

@@ -3819,7 +3819,7 @@ function AlfaFeed:openSourceEditor(sync_plugin, source, preset)
             enabled = not enabled
             if form.enabled_switch then
                 form.enabled_switch.checked = enabled
-                UIManager:setDirty(form.enabled_switch, function() return "ui", form.enabled_switch.dimen end)
+                UIManager:setDirty(form, function() return "ui", form.enabled_switch.dimen end)
             end
             persist()
         end,
@@ -3828,7 +3828,7 @@ function AlfaFeed:openSourceEditor(sync_plugin, source, preset)
             fetch_images = not fetch_images
             if form.fetch_switch then
                 form.fetch_switch.checked = fetch_images
-                UIManager:setDirty(form.fetch_switch, function() return "ui", form.fetch_switch.dimen end)
+                UIManager:setDirty(form, function() return "ui", form.fetch_switch.dimen end)
             end
             persist()
         end,
