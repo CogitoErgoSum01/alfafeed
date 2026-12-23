@@ -1186,6 +1186,20 @@ function AlfaFeed:listSources()
     return out
 end
 
+function AlfaFeed:_readingTimeLabel(relpath)
+    if not self._word_sync then
+        local sync_plugin = self:loadSyncPlugin()
+        if not sync_plugin or type(sync_plugin.reading_time_label) ~= "function" then
+            return nil
+        end
+        self._word_sync = sync_plugin
+    end
+    if type(self._word_sync.reading_time_label) ~= "function" then
+        return nil
+    end
+    return self._word_sync:reading_time_label(relpath)
+end
+
 function AlfaFeed:collectArticles(source_path, source_name)
     local items = {}
     local opened_paths = self:_openedArticlePaths()
@@ -1200,7 +1214,10 @@ function AlfaFeed:collectArticles(source_path, source_name)
                     local title = stripExt(entry)
                     local cat = self:categoryForSource(source)
                     local flags = self:sourceDisplayFlags(source)
-                    local meta = source .. " · " .. ageText(mtime)
+                    local meta = source
+                    local reading = self:_readingTimeLabel(source .. "/" .. entry)
+                    if reading then meta = meta .. " · " .. reading end
+                    meta = meta .. " · " .. ageText(mtime)
                     if cat and cat ~= "" then meta = meta .. " · " .. cat end
                     table.insert(items, {
                         kind = "article",
@@ -1296,7 +1313,10 @@ function AlfaFeed:collectAllArticles(apply_order)
                         local title = stripExt(entry)
                         local cat = self:categoryForSource(source)
                         local flags = self:sourceDisplayFlags(source)
-                        local meta = source .. " · " .. ageText(mtime)
+                        local meta = source
+                        local reading = self:_readingTimeLabel(source .. "/" .. entry)
+                        if reading then meta = meta .. " · " .. reading end
+                        meta = meta .. " · " .. ageText(mtime)
                         if cat and cat ~= "" then meta = meta .. " · " .. cat end
                         table.insert(all, {
                             kind = "article",

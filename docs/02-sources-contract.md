@@ -33,6 +33,14 @@ written by older builds load with these defaults:
 | Keyword blacklist / whitelist | None (substring match on title, summary and content) |
 | Tags | None (stored, shown in the editor) |
 
+## Reading-time estimate
+
+At export, each article's word count (tags, script and style stripped)
+is stored in `wordcounts.lua` in the plugin data dir, keyed by EPUB
+relpath. Each sync also backfills counts for cached articles exported
+before this field existed. List and blog meta lines show `N min read`
+(`ceil(words / 200)`, minimum 1) when a count is stored.
+
 ## Server account transport
 
 A source fetches either directly (`transport = "direct"`, the default) or via the configured self-hosted server account (`transport = "account"`, Google Reader-compatible API). Account sources carry `server_id` (the server stream id, e.g. `feed/<feed-url>`) in the overrides record; exactly one transport per source, and records without these fields load as direct.

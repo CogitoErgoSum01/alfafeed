@@ -25,12 +25,14 @@ else
 end
 
 local DATA_DIR_NAME = "alfafeed"
+local WORD_COUNTS_FILE = "wordcounts.lua"
 
 local AlfaFeedSync = WidgetContainer:extend({
     name = "alfafeed",
 })
 
 local MAX_PER_FEED = 20
+local READING_WPM = 200
 local GREADER_PAGE_SIZE = 50
 local GREADER_MAX_PAGES = 20
 
@@ -299,6 +301,114 @@ function AlfaFeedSync:load_source_overrides()
     if type(overrides) == "table" then
         self.source_overrides = overrides
     end
+end
+
+function AlfaFeedSync:word_count_file()
+    local dir = self:data_dir()
+    if not dir then
+        return nil
+    end
+    return dir .. "/" .. WORD_COUNTS_FILE
+end
+
+function AlfaFeedSync:load_word_counts()
+    if self._word_counts_loaded then
+        return
+    end
+    self._word_counts_loaded = true
+    self._word_counts = {}
+    local path = self:word_count_file()
+    local LuaSettings = runtime_require("luasettings")
+    if not path or not LuaSettings then
+        return
+    end
+    local settings = LuaSettings:open(path)
+    local counts = settings:readSetting("counts")
+    if type(counts) == "table" then
+        self._word_counts = counts
+    end
+end
+
+function AlfaFeedSync:save_word_counts()
+    self:load_word_counts()
+    if not self._word_counts_dirty then
+        return true
+    end
+    local path = self:word_count_file()
+    local LuaSettings = runtime_require("luasettings")
+    if not path or not LuaSettings then
+        return false
+    end
+    local settings = LuaSettings:open(path)
+    settings:saveSetting("counts", self._word_counts)
+    settings:flush()
+    self._word_counts_dirty = false
+    return true
+end
+
+function AlfaFeedSync:_count_words(html)
+    local _ = self
+    if type(html) ~= "string" or html == "" then
+        return 0
+    end
+    local text = html:gsub("<!%[CDATA%[", ""):gsub("%]%]>", "")
+    text = text:gsub("<script.-</script>", " ")
+    text = text:gsub("<style.-</style>", " ")
+    text = text:gsub("&nbsp;", " "):gsub("&[%a#0-9]+;", " "):gsub("<[^>]+>", " ")
+    local count = 0
+    for token in text:gmatch("%S+") do
+        if token:find("%w") then
+            count = count + 1
+        end
+    end
+    return count
+end
+
+function AlfaFeedSync:_reading_minutes(words)
+    local _ = self
+    if type(words) ~= "number" or words <= 0 then
+        return nil
+    end
+    return math.ceil(words / READING_WPM)
+end
+
+function AlfaFeedSync:remember_word_count(relpath, html)
+    if type(relpath) ~= "string" or relpath == "" then
+        return 0
+    end
+    self:load_word_counts()
+    local count = self:_count_words(html)
+    if count > 0 then
+        self._word_counts[relpath] = count
+        self._word_counts_dirty = true
+    end
+    return count
+end
+
+function AlfaFeedSync:reading_time_label(relpath)
+    self:load_word_counts()
+    local words = self._word_counts[relpath]
+    if words == nil then
+        self._word_counts_loaded = false
+        self:load_word_counts()
+        words = self._word_counts[relpath]
+    end
+    local minutes = self:_reading_minutes(words)
+    if not minutes then
+        return nil
+    end
+    return minutes .. " min read"
+end
+
+function AlfaFeedSync:backfill_word_counts()
+    self:load_word_counts()
+    for _, article in ipairs(self.cache or {}) do
+        local relpath = self:epub_relpath(article)
+        if not self._word_counts[relpath] then
+            self:remember_word_count(relpath, article.content_html or article.summary)
+        end
+    end
+    return self:save_word_counts()
 end
 
 function AlfaFeedSync:parse_opml(content)
@@ -1758,6 +1868,7 @@ function AlfaFeedSync:sync(export_dir, progress_cb)
     local exported = self:export_articles(
         self:_missing_epub_articles(added_articles, export_dir), export_dir, progress_cb)
     self:save_cache()
+    self:backfill_word_counts()
     self:_cleanup_pending_images()
     self._sync_partial = nil
     return {
@@ -1803,11 +1914,14 @@ function AlfaFeedSync:export_articles(articles, export_dir, progress_cb)
         local path = self:epub_path(article, export_dir)
         if path and self:buildEPUB({ article }, path) then
             exported = exported + 1
+            local relpath = self:epub_relpath(article)
+            self:remember_word_count(relpath, article.content_html or article.summary)
             if self._sync_partial then
                 table.insert(self._sync_partial.built, path)
             end
         end
     end
+    self:save_word_counts()
     return exported
 end
 

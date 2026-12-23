@@ -2743,6 +2743,35 @@ check("blog imageless articles show dummy cover, list view does not", function()
     return true
 end)
 
+check("reading time label shows in list and blog meta when count stored", function()
+    local inst = new_instance(bfile)
+    inst.path = script_dir .. "/.."
+    local sync = inst:loadSyncPlugin()
+    expect(sync ~= nil, "sync plugin failed to load for word counts")
+    sync:remember_word_count("src/a.epub", "<p>" .. string.rep("word ", 450) .. "</p>")
+    expect(sync:save_word_counts(), "word counts did not persist")
+    local fresh = new_instance(bfile)
+    fresh.path = script_dir .. "/.."
+    local items = fresh:collectArticles(tmpbase .. "/src/", "src")
+    local meta_a, meta_b
+    for _, it in ipairs(items) do
+        if it.title == "a" then meta_a = it.meta end
+        if it.title == "b" then meta_b = it.meta end
+    end
+    expect(meta_a ~= nil and meta_a:find("3 min read", 1, true) ~= nil,
+        "list meta missing reading time: " .. tostring(meta_a))
+    expect(meta_b ~= nil and meta_b:find("min read", 1, true) == nil,
+        "list meta shows reading time without stored count: " .. tostring(meta_b))
+    local all = fresh:collectAllArticles()
+    local meta_blog
+    for _, it in ipairs(all) do
+        if it.path == afile then meta_blog = it.meta end
+    end
+    expect(meta_blog ~= nil and meta_blog:find("3 min read", 1, true) ~= nil,
+        "blog meta missing reading time: " .. tostring(meta_blog))
+    return true
+end)
+
 print(string.format("passes=%d failures=%d", passes, failures))
 os.execute("rm -rf " .. tmpbase)
 if failures > 0 then os.exit(1) end
