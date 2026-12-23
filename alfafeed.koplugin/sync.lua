@@ -1,4 +1,4 @@
-local has_runtime, RuntimeContainer = pcall(require, "ui/widget/container/widgetcontainer")
+﻿local has_runtime, RuntimeContainer = pcall(require, "ui/widget/container/widgetcontainer")
 
 local WidgetContainer
 
@@ -48,6 +48,7 @@ local SOURCE_DEFAULTS = {
     show_image = true,
     show_description = true,
     max_keep = 100,
+    max_per_feed = 20,
     report_broken = true,
     icon = "",
 }
@@ -85,6 +86,9 @@ local function applySourceOptions(target, opts)
     end
     if type(target.max_keep) ~= "number" or target.max_keep <= 0 then
         target.max_keep = defaults.max_keep
+    end
+    if type(target.max_per_feed) ~= "number" or target.max_per_feed <= 0 then
+        target.max_per_feed = defaults.max_per_feed
     end
     return target
 end
@@ -1064,7 +1068,8 @@ function AlfaFeedSync:_fetch_account_source(source)
             break
         end
     end
-    while #articles > self.max_per_feed do
+    local limit = source.max_per_feed or MAX_PER_FEED
+    while #articles > limit do
         table.remove(articles)
     end
     return articles
@@ -1136,6 +1141,7 @@ function AlfaFeedSync:_fetch_by_transport(source)
     return self:fetch_feed(source.url, source.name, {
         date_preference = source.date_preference,
         fetch_timeout = source.fetch_timeout,
+        max_per_feed = source.max_per_feed,
     })
 end
 
@@ -1509,7 +1515,8 @@ function AlfaFeedSync:fetch_feed(url, source_name, opts)
         return {}, err
     end
     local articles = self:parse_feed(xml, source_name, opts.date_preference)
-    while #articles > self.max_per_feed do
+    local limit = opts.max_per_feed or self.max_per_feed
+    while #articles > limit do
         table.remove(articles)
     end
     return articles
@@ -2032,3 +2039,4 @@ function AlfaFeedSync:clean_cache(export_dir)
 end
 
 return AlfaFeedSync
+
