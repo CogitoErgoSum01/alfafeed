@@ -635,7 +635,7 @@ check("nav73 home navbar declares home set with logo left and sync/search/settin
     expect(center_fired.sync and center_fired.search and center_fired.settings,
         "home center callbacks did not all fire")
     expect(scr.footer_widgets ~= nil and scr.footer_widgets.count ~= nil, "home footer count widget missing")
-    expect(scr.footer_widgets.count.text == tostring(#scr.items),
+    expect(scr.footer_widgets.count.text == (#scr.items == 1 and "1 article" or (#scr.items .. " articles")),
         "home footer count mismatch: " .. tostring(scr.footer_widgets.count.text))
     expect(scr.footer_widgets.filter ~= nil and scr.footer_widgets.filter[1] ~= nil
         and scr.footer_widgets.filter[1].file ~= nil and scr.footer_widgets.filter[1].file:match("icons/funnel%.svg$"),
@@ -660,7 +660,7 @@ check("relocated home footer controls identical in list view", function()
     local scr = inst.screen_widget
     expect(scr.title == "", "list view home title label still present: " .. tostring(scr.title))
     expect(scr.footer_widgets ~= nil and scr.footer_widgets.count ~= nil
-        and scr.footer_widgets.count.text == tostring(#scr.items), "list view footer count missing/mismatch")
+        and scr.footer_widgets.count.text == (#scr.items == 1 and "1 article" or (#scr.items .. " articles")), "list view footer count missing/mismatch")
     expect(scr.footer_widgets.filter ~= nil and scr.footer_widgets.filter[1] ~= nil
         and scr.footer_widgets.filter[1].file ~= nil and scr.footer_widgets.filter[1].file:match("icons/funnel%.svg$"),
         "list view footer funnel button missing")
@@ -669,6 +669,19 @@ check("relocated home footer controls identical in list view", function()
         and scr.nav_widgets.center_dots[1].text == "·", "list view center dot separators missing")
     expect(scr.nav_widgets.edge_w == 6, "list view edge margin not reduced: " .. tostring(scr.nav_widgets.edge_w))
     expect(scr.nav_widgets.right[1].icon == "close", "list view navbar right[1] not close")
+    return true
+end)
+
+check("footer count labelled articles singular and fallback", function()
+    UIManager:reset()
+    local inst = new_instance(bfile)
+    inst.path = script_dir .. "/.."
+    inst:makeScreen("", { { title = "Only" } }, { footer_count = 1, footer_filter = true })
+    expect(inst.screen_widget.footer_widgets.count.text == "1 article",
+        "singular footer label mismatch: " .. tostring(inst.screen_widget.footer_widgets.count.text))
+    inst:makeScreen("", { { title = "A" }, { title = "B" } }, { footer_filter = true })
+    expect(inst.screen_widget.footer_widgets.count.text == "2 articles",
+        "fallback footer label mismatch: " .. tostring(inst.screen_widget.footer_widgets.count.text))
     return true
 end)
 

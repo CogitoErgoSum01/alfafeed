@@ -799,8 +799,9 @@ function NewsScreen:build()
     local count_widget, filter_widget
     local footer_inner = pager_group
     if self.footer_filter then
+        local footer_total = self.footer_count or #all_items
         count_widget = TextWidget:new{
-            text = tostring(self.footer_count or #all_items),
+            text = footer_total == 1 and _("1 article") or T(_("%1 articles"), footer_total),
             face = Font:getFace("smallinfofont"),
         }
         filter_widget = iconBtn("funnel", function() if self.on_filter then self.on_filter() end end, self)
