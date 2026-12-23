@@ -1771,8 +1771,30 @@ function E2EDriver:runInvalidUrlScenario(config, lines, finish)
                     local modal_idx, form_idx = nil, nil
                     for idx_ = 1, #UIManager._window_stack do
                         local widget = UIManager._window_stack[idx_].widget or UIManager._window_stack[idx_]
-                        if widget and widget.title == "Could not save source" then
-                            modal_idx = idx_
+                        if widget then
+                            local found_title = widget.title == "Could not save source"
+                            if not found_title then
+                                local seen_widgets = {}
+                                local function walk_widgets(node)
+                                    if type(node) ~= "table" or seen_widgets[node] or found_title then
+                                        return
+                                    end
+                                    seen_widgets[node] = true
+                                    if node.text == "Could not save source" then
+                                        found_title = true
+                                        return
+                                    end
+                                    for _, child in pairs(node) do
+                                        if type(child) == "table" then
+                                            walk_widgets(child)
+                                        end
+                                    end
+                                end
+                                walk_widgets(widget)
+                            end
+                            if found_title then
+                                modal_idx = idx_
+                            end
                         end
                         if widget == form or widget == inst.screen_widget then
                             form_idx = idx_
