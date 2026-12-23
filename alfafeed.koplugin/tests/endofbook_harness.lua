@@ -851,6 +851,39 @@ check("feeds close button returns home instead of closing plugin", function()
     return true
 end)
 
+check("advanced articles per sync persists per source and leaves opml untouched", function()
+    UIManager:reset()
+    write_test_opml()
+    local opml_path = tmpbase .. "/alfafeed/feeds.opml"
+    local fh = io.open(opml_path, "r")
+    local opml_before = fh:read("*a")
+    fh:close()
+    local inst = new_instance(bfile)
+    inst.path = script_dir .. "/.."
+    local sync = inst:loadSyncPlugin()
+    local source = sync.sources[1]
+    expect(source ~= nil and source.name == "HN", "HN source missing")
+    inst:openSourceEditor(sync, source)
+    local form = inst.screen_widget
+    form.on_advanced()
+    UIManager:flush()
+    local top = UIManager:getTopmostVisibleWidget()
+    find_button(top, "More…").callback()
+    UIManager:flush()
+    top = UIManager:getTopmostVisibleWidget()
+    local cap_button = find_button(top, "Articles per sync: 20")
+    expect(cap_button ~= nil, "articles per sync row missing in advanced")
+    cap_button.callback()
+    UIManager:flush()
+    local stored = sync.source_overrides["https://x/feed"]
+    expect(stored ~= nil and stored.max_per_feed == 50, "articles per sync not persisted: " .. tostring(stored and stored.max_per_feed))
+    fh = io.open(opml_path, "r")
+    local opml_after = fh:read("*a")
+    fh:close()
+    expect(opml_after == opml_before, "feeds.opml changed by editor save")
+    return true
+end)
+
 check("feed5 display flags hide title in rows", function()
     UIManager:reset()
     os.execute("mkdir -p " .. tmpbase .. "/alfafeed")

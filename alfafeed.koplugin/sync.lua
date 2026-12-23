@@ -48,6 +48,7 @@ local SOURCE_DEFAULTS = {
     show_image = true,
     show_description = true,
     max_keep = 100,
+    max_per_feed = MAX_PER_FEED,
     report_broken = true,
     icon = "",
 }
@@ -85,6 +86,9 @@ local function applySourceOptions(target, opts)
     end
     if type(target.max_keep) ~= "number" or target.max_keep <= 0 then
         target.max_keep = defaults.max_keep
+    end
+    if type(target.max_per_feed) ~= "number" or target.max_per_feed <= 0 then
+        target.max_per_feed = defaults.max_per_feed
     end
     return target
 end
@@ -1064,10 +1068,7 @@ function AlfaFeedSync:_fetch_account_source(source)
             break
         end
     end
-    while #articles > self.max_per_feed do
-        table.remove(articles)
-    end
-    return articles
+    return self:_cap_fetched(articles, source.max_per_feed)
 end
 
 function AlfaFeedSync:_greader_read_ids(stream_id)
@@ -1136,6 +1137,7 @@ function AlfaFeedSync:_fetch_by_transport(source)
     return self:fetch_feed(source.url, source.name, {
         date_preference = source.date_preference,
         fetch_timeout = source.fetch_timeout,
+        max_per_feed = source.max_per_feed,
     })
 end
 
@@ -1502,6 +1504,16 @@ function AlfaFeedSync:parse_feed(xml, source_name, date_preference)
     return articles
 end
 
+function AlfaFeedSync:_cap_fetched(articles, cap)
+    if type(cap) ~= "number" or cap <= 0 then
+        cap = self.max_per_feed
+    end
+    while #articles > cap do
+        table.remove(articles)
+    end
+    return articles
+end
+
 function AlfaFeedSync:fetch_feed(url, source_name, opts)
     opts = opts or {}
     local xml, err = self:fetch_raw(url, opts.fetch_timeout)
@@ -1509,10 +1521,7 @@ function AlfaFeedSync:fetch_feed(url, source_name, opts)
         return {}, err
     end
     local articles = self:parse_feed(xml, source_name, opts.date_preference)
-    while #articles > self.max_per_feed do
-        table.remove(articles)
-    end
-    return articles
+    return self:_cap_fetched(articles, opts.max_per_feed)
 end
 
 function AlfaFeedSync:article_matches_keywords(article, source)

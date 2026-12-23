@@ -926,4 +926,32 @@ describe("alfafeed", function()
         assert.is_true(readme:find('src="docs/assets/logo-prototype.svg"', 1, true) ~= nil)
     end)
 
+    it("caps fetched articles by explicit max_per_feed in fetch_feed", function()
+        local saved = fake_body
+        fake_body = "<rss><channel>"
+            .. "<item><title>A</title><link>https://x/a</link></item>"
+            .. "<item><title>B</title><link>https://x/b</link></item>"
+            .. "<item><title>C</title><link>https://x/c</link></item>"
+            .. "</channel></rss>"
+        local plugin = AlfaFeedSync:new({})
+        local articles = plugin:fetch_feed("https://x/feed", "HN", { max_per_feed = 2 })
+        fake_body = saved
+        assert.are.equal(2, #articles)
+        assert.are.equal("A", articles[1].title)
+    end)
+
+    it("fetch cap helper falls back to global default", function()
+        local plugin = AlfaFeedSync:new({})
+        local many = {}
+        for i = 1, 25 do
+            table.insert(many, { title = "T" .. i })
+        end
+        assert.are.equal(20, #(plugin:_cap_fetched(many, nil)))
+        many = {}
+        for i = 1, 25 do
+            table.insert(many, { title = "T" .. i })
+        end
+        assert.are.equal(2, #(plugin:_cap_fetched(many, 2)))
+    end)
+
 end)

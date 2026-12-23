@@ -3601,6 +3601,13 @@ function AlfaFeed:openSourceEditor(sync_plugin, source, preset)
                     end },
                 },
                 {
+                    { text = T(_("Articles per sync: %1"), adv.max_per_feed), callback = function()
+                        adv.max_per_feed = cycleValue(adv.max_per_feed, { 5, 10, 20, 50, 100, 200 })
+                        persist()
+                        reopen(showAdvancedMore)
+                    end },
+                },
+                {
                     { text = T(_("Keyword blacklist: %1"), #adv.keywords_blacklist > 0
                         and table.concat(adv.keywords_blacklist, ", ") or _("None")), callback = function()
                         askList("keywords_blacklist", _("Keyword blacklist"), showAdvancedMore)
@@ -3697,6 +3704,7 @@ function AlfaFeed:openSourceEditor(sync_plugin, source, preset)
             show_image = adv.show_image,
             show_description = adv.show_description,
             max_keep = adv.max_keep,
+            max_per_feed = adv.max_per_feed,
             report_broken = adv.report_broken,
             keywords_blacklist = adv.keywords_blacklist,
             keywords_whitelist = adv.keywords_whitelist,
