@@ -549,6 +549,7 @@ function E2EDriver:runHomeRelocate1Scenario(config, lines, finish)
             local filter_y = filter_widget and filter_widget.dimen and filter_widget.dimen.y or -1
             local right_y = screen._footer_right and screen._footer_right.dimen and screen._footer_right.dimen.y or -1
             table.insert(lines, "footer_count_text=" .. tostring(count_text))
+            table.insert(lines, "footer_label_found=" .. tostring(count_text:match("^%d+ articles?$") ~= nil))
             table.insert(lines, "footer_left_y=" .. tostring(left_y))
             table.insert(lines, "filter_onTap_type=" .. type(filter_widget and filter_widget.onTap))
             if left_y >= bottom_y then
