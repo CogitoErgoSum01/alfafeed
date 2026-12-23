@@ -86,7 +86,7 @@ describe("alfafeed", function()
                     readSetting = function(_, k) return data[k] end,
                     saveSetting = function(_, k, v) data[k] = v end,
                     flush = function()
-                        if path:find("sources%.lua$") then
+                        if path:find("sources%.lua$") or path:find("wordcounts%.lua$") then
                             local fh = io.open(path, "w")
                             if fh then
                                 fh:write("return " .. serialize_value(data) .. "\n")
@@ -952,6 +952,83 @@ describe("alfafeed", function()
             table.insert(many, { title = "T" .. i })
         end
         assert.are.equal(2, #(plugin:_cap_fetched(many, 2)))
+    end)
+
+    it("counts words ignoring markup script and style", function()
+        local plugin = AlfaFeedSync:new({})
+        assert.are.equal(4, plugin:_count_words("<p>Hello <b>brave</b> new world</p>"))
+        assert.are.equal(2, plugin:_count_words(
+            "<script>var hidden = 'a b c'</script><style>.x { color: red; }</style>one&nbsp;two"))
+        assert.are.equal(0, plugin:_count_words(""))
+        assert.are.equal(0, plugin:_count_words(nil))
+    end)
+
+    it("reading minutes ceiling at 200 wpm with nil for no words", function()
+        local plugin = AlfaFeedSync:new({})
+        assert.are.equal(2, plugin:_reading_minutes(400))
+        assert.are.equal(3, plugin:_reading_minutes(401))
+        assert.are.equal(1, plugin:_reading_minutes(1))
+        assert.is_nil(plugin:_reading_minutes(0))
+        assert.is_nil(plugin:_reading_minutes(nil))
+    end)
+
+    it("reading time label from remembered count and nil when absent", function()
+        local plugin = AlfaFeedSync:new({})
+        plugin:remember_word_count("HN/Post.epub", "<p>" .. string.rep("word ", 450) .. "</p>")
+        assert.are.equal("3 min read", plugin:reading_time_label("HN/Post.epub"))
+        assert.is_nil(plugin:reading_time_label("HN/Missing.epub"))
+    end)
+
+    it("backfill counts words for cached articles without stored counts", function()
+        local plugin = AlfaFeedSync:new({})
+        plugin.cache = {
+            { title = "Old Post", url = "https://x/old", source = "FeedA",
+              content_html = "<p>" .. string.rep("word ", 450) .. "</p>" },
+        }
+        plugin:backfill_word_counts()
+        assert.are.equal("3 min read", plugin:reading_time_label("FeedA/Old Post.epub"))
+    end)
+
+    it("sync backfills counts for pre-existing cached articles", function()
+        reset_root()
+        local plugin = AlfaFeedSync:new({})
+        plugin.export_dir = "/tmp/news-test"
+        plugin.buildEPUB = function(_, _, path)
+            local fh = assert(io.open(path, "w"))
+            fh:write("epub")
+            fh:close()
+            return true
+        end
+        plugin:addSource({ fetch = function()
+            return { { title = "Old Post", url = "https://x/old", source = "FeedA",
+                       content_html = "<p>" .. string.rep("word ", 450) .. "</p>" } }
+        end })
+        plugin:sync()
+        reset_root()
+        plugin._word_counts = {}
+        plugin._word_counts_loaded = false
+        plugin:sync()
+        assert.are.equal("3 min read", plugin:reading_time_label("FeedA/Old Post.epub"))
+    end)
+
+    it("reading time label reloads counts written after first lookup", function()
+        reset_root()
+        local reader = AlfaFeedSync:new({})
+        assert.is_nil(reader:reading_time_label("HN/Post.epub"))
+        local writer = AlfaFeedSync:new({})
+        writer:remember_word_count("HN/Post.epub", "<p>" .. string.rep("word ", 450) .. "</p>")
+        assert.is_true(writer:save_word_counts())
+        assert.are.equal("3 min read", reader:reading_time_label("HN/Post.epub"))
+    end)
+
+    it("word counts persist across instances", function()
+        reset_root()
+        local plugin = AlfaFeedSync:new({})
+        plugin:remember_word_count("HN/Post.epub", "<p>" .. string.rep("word ", 450) .. "</p>")
+        assert.is_true(plugin:save_word_counts())
+        local reloaded = AlfaFeedSync:new({})
+        assert.are.equal("3 min read", reloaded:reading_time_label("HN/Post.epub"))
+        assert.is_true(io.open(spec_root .. "/alfafeed/wordcounts.lua", "r") ~= nil)
     end)
 
 end)
