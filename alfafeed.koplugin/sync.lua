@@ -24,8 +24,6 @@ else
     end
 end
 
-local DATA_DIR_NAME = "alfafeed"
-local WORD_COUNTS_FILE = "wordcounts.lua"
 
 local AlfaFeedSync = WidgetContainer:extend({
     name = "alfafeed",
@@ -38,9 +36,6 @@ AlfaFeedSync.parse_feed = parser.parse_feed
 AlfaFeedSync.parse_probe = parser.parse_probe
 AlfaFeedSync.normalize_article = parser.normalize_article
 AlfaFeedSync.article_matches_keywords = parser.article_matches_keywords
-local xml_unescape = parser.xml_unescape
-local xml_escape = parser.xml_escape
-local escape_stray_markup = parser.escape_stray_markup
 local identity = dofile(sync_dir .. "/sync/identity.lua")
 local images = dofile(sync_dir .. "/sync/images.lua")
 local greader = dofile(sync_dir .. "/sync/greader.lua")
@@ -48,7 +43,6 @@ local readstate = dofile(sync_dir .. "/sync/readstate.lua")
 local epub = dofile(sync_dir .. "/sync/epub.lua")
 local store = dofile(sync_dir .. "/sync/store.lua")
 local sources_mod = dofile(sync_dir .. "/sync/sources.lua")
-local normalize_url_key = identity.normalize_url_key
 AlfaFeedSync._normalize_url_key = identity.normalize_url_key
 AlfaFeedSync.normalize_url_key = identity.normalize_url_key
 AlfaFeedSync._find_existing_article = identity._find_existing_article
@@ -143,31 +137,9 @@ AlfaFeedSync.add_source = sources_mod.add_source
 AlfaFeedSync.import_feeds = sources_mod.import_feeds
 
 local MAX_PER_FEED = 20
-local READING_WPM = 200
-local GREADER_PAGE_SIZE = 50
-local GREADER_MAX_PAGES = 20
 local SYNC_CANCELLED = "AlfaFeedSyncCancelled"
 
-local SOURCE_DEFAULTS = {
-    source_type = "url",
-    transport = "direct",
-    server_id = "",
-    origin = "url",
-    content_mode = "summary",
-    date_preference = "published",
-    fetch_timeout = 30,
-    show_title = true,
-    show_author = true,
-    show_date = true,
-    show_image = true,
-    show_description = true,
-    max_keep = 100,
-    max_per_feed = MAX_PER_FEED,
-    report_broken = true,
-    icon = "",
-}
 
-local SOURCE_LIST_FIELDS = { "keywords_blacklist", "keywords_whitelist", "tags" }
 
 local function runtime_require(name)
     local ok, module = pcall(require, name)
