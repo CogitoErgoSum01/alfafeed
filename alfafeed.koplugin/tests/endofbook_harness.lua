@@ -3492,6 +3492,27 @@ check("settings module loads standalone and attaches", function()
     return true
 end)
 
+check("feed screen modules load standalone and attach", function()
+    local feed_form = dofile(script_dir .. "/../screens/feed_form.lua")
+    expect(type(feed_form.FeedFormScreen) == "table" and type(feed_form.FeedFormScreen.build) == "function",
+        "feed_form.FeedFormScreen missing")
+    local fake = {}
+    assert(loadfile(script_dir .. "/../screens/source_editor.lua"))(fake)
+    expect(type(fake.openSourceEditor) == "function", "source_editor.openSourceEditor missing")
+    local fake2 = {}
+    assert(loadfile(script_dir .. "/../screens/server_picker.lua"))(fake2)
+    expect(type(fake2._pickServerFeed) == "function", "server_picker._pickServerFeed missing")
+    local fake3 = {}
+    assert(loadfile(script_dir .. "/../screens/feed_manager.lua"))(fake3)
+    expect(type(fake3.showFeedManager) == "function", "feed_manager.showFeedManager missing")
+    local fake4 = {}
+    assert(loadfile(script_dir .. "/../screens/add_feed.lua"))(fake4)
+    for _, name in ipairs({ "_showAddFeedChooser", "_openServerPicker", "_pickServerFeedForAdd", "_pickOpmlFile", "_confirmImportOpml" }) do
+        expect(type(fake4[name]) == "function", "add_feed." .. name .. " missing")
+    end
+    return true
+end)
+
 print(string.format("passes=%d failures=%d", passes, failures))
 os.execute("rm -rf " .. tmpbase)
 if failures > 0 then os.exit(1) end
