@@ -1,6 +1,8 @@
 # Module layout audit
 
-Status: phase 0 audit; P1 (`util/*`) and P2 (`ui/*`) extracted. This doc is living: each
+Status: phase 0 audit; P1 (`util/*`), P2 (`ui/*`) and P3
+(`screens/modals.lua`, `screens/news.lua`, `screens/filters.lua`)
+extracted. This doc is living: each
 phase updates its map rows here, and P9 aligns it fully to the shipped
 layout. Until then, rows for unextracted modules describe pre-split
 locations. Every extraction phase below is a separate, independently
@@ -413,7 +415,7 @@ composes onto `AlfaFeedSync`; shared helpers (`runtime_require` 115-122,
 | P0 (this doc) | `docs/07-module-layout.md` only | doc review; busted+harness sanity (no code touched) |
 | P1 | `util/*` extraction, loader helper | busted spec (pure logic), zip/sandbox subdir verification — done: chunk-path `dofile` loader, `spec/util_spec.lua` |
 | P2 | `ui/*` (row, nav, settings_row, covers) | harness widget checks, emulator list/blog screenshot — done: sibling-`dofile` ui modules, harness standalone-load check |
-| P3 | `screens/news.lua`, `screens/filters.lua` | e2e defaults incl. `filter_pagination`, emulator home/filters smoke |
+| P3 | `screens/news.lua`, `screens/filters.lua` | e2e defaults incl. `filter_pagination`, emulator home/filters smoke — done: modals primitives extracted first (P3a), filters attach to the `AlfaFeed` class at load (P3c) |
 | P4 | `screens/settings.lua`, `screens/modals.lua` | emulator settings/storage/modals smoke |
 | P5 | `screens/feed_form.lua`, `screens/source_editor.lua`, `screens/server_picker.lua`, `screens/feed_manager.lua`, `screens/add_feed.lua` | emulator editor/picker/OPML import smoke |
 | P6 | `core/*` + thin `main.lua` | full e2e defaults, desktop smoke of every flow (AC3) |

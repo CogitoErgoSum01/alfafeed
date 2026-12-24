@@ -3466,6 +3466,21 @@ check("ui modules load standalone and expose widgets", function()
     return true
 end)
 
+check("screens modules load standalone and attach", function()
+    local modals = dofile(script_dir .. "/../screens/modals.lua")
+    expect(type(modals.show_modal) == "function", "modals.show_modal missing")
+    expect(type(modals.close_modal) == "function", "modals.close_modal missing")
+    expect(type(modals.modal_row) == "function", "modals.modal_row missing")
+    local news = dofile(script_dir .. "/../screens/news.lua")
+    expect(type(news.NewsScreen) == "table" and type(news.NewsScreen.build) == "function", "news.NewsScreen missing")
+    local fake = {}
+    assert(loadfile(script_dir .. "/../screens/filters.lua"))(fake)
+    for _, name in ipairs({ "showSources", "showAllArticles", "showSearchResults", "openSearch", "_showOptionScreen", "openViewFilterDialog" }) do
+        expect(type(fake[name]) == "function", "filters." .. name .. " missing")
+    end
+    return true
+end)
+
 print(string.format("passes=%d failures=%d", passes, failures))
 os.execute("rm -rf " .. tmpbase)
 if failures > 0 then os.exit(1) end
