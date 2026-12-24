@@ -150,7 +150,7 @@ EOF
             return 1
         fi
     elif [ "$scenario" = "filter_pagination" ]; then
-        if ! grep -qx "driver_ok=true" "$home_dir/result.txt" || ! grep -qx "header_found=true" "$home_dir/result.txt" || ! grep -qx "feed_first_row=true" "$home_dir/result.txt" || ! grep -qx "pager_shown=true" "$home_dir/result.txt" || ! grep -qx "feed_last_row_first_page=false" "$home_dir/result.txt" || ! grep -qx "feed_last_row_after_turn=true" "$home_dir/result.txt" || ! grep -qx "all_feeds_found=true" "$home_dir/result.txt" || ! grep -qx "filter_applied=true" "$home_dir/result.txt" || ! grep -qx "stays_on_feed_screen=true" "$home_dir/result.txt" || ! grep -qx "back_at_main_after_tap=true" "$home_dir/result.txt" || ! grep -qx "selected_inline_after_reopen=true" "$home_dir/result.txt"; then
+        if ! grep -qx "driver_ok=true" "$home_dir/result.txt" || ! grep -qx "header_found=true" "$home_dir/result.txt" || ! grep -qx "feed_first_row=true" "$home_dir/result.txt" || ! grep -qx "pager_shown=true" "$home_dir/result.txt" || ! grep -qx "feed_last_row_first_page=false" "$home_dir/result.txt" || ! grep -qx "feed_last_row_after_turn=true" "$home_dir/result.txt" || ! grep -qx "all_feeds_found=true" "$home_dir/result.txt" || ! grep -qx "filter_applied=true" "$home_dir/result.txt" || ! grep -qx "stays_on_feed_screen=true" "$home_dir/result.txt" || ! grep -qx "swipe_west_turned=true" "$home_dir/result.txt" || ! grep -qx "swipe_east_back=true" "$home_dir/result.txt" || ! grep -qx "back_at_main_after_tap=true" "$home_dir/result.txt" || ! grep -qx "selected_inline_after_reopen=true" "$home_dir/result.txt"; then
             echo "FAIL [filter_pagination] result assertions"
             return 1
         fi

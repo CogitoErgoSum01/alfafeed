@@ -4253,12 +4253,13 @@ function AlfaFeed:_showOptionScreen(title, items_or_builder)
     screen._pages = pages
     screen._page_size = page_size
     screen._goto_page = function(_, p) show_page(p) end
-    screen.onSwipe = function(_, ges)
-        if ges.direction == "west" or ges.direction == "southwest" then
+    screen.onSwipe = function(_, _, ges)
+        local direction = ges and ges.direction
+        if direction == "west" or direction == "southwest" then
             show_page(screen._page + 1)
             return true
         end
-        if ges.direction == "east" or ges.direction == "northeast" then
+        if direction == "east" or direction == "northeast" then
             show_page(screen._page - 1)
             return true
         end
