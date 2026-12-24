@@ -28,6 +28,10 @@ Flow:
    KOReader Reader through AlfaFeed's `openArticle`.
 6. Re-sync skips cached duplicates and can pick up additional articles from
    the same feed response until all have been stored, subject to retention limits.
+   Articles evicted by retention are remembered in a bounded dedup history
+   persisted beside the cache, so a stable feed settles instead of re-importing
+   evicted articles. Retention file deletions are deferred until export and
+   cache save complete, so cancel + Rollback keeps previously downloaded books.
 
 Notes:
 

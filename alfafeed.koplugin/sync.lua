@@ -115,6 +115,7 @@ AlfaFeedSync.getCachedArticles = store.getCachedArticles
 AlfaFeedSync._note_fetch_outcome = store._note_fetch_outcome
 AlfaFeedSync.source_is_broken = store.source_is_broken
 AlfaFeedSync.trim_cache = store.trim_cache
+AlfaFeedSync.commit_evictions = store.commit_evictions
 AlfaFeedSync.make_dir = store.make_dir
 AlfaFeedSync.getPickerItems = store.getPickerItems
 AlfaFeedSync.news_dir = store.news_dir
@@ -155,6 +156,9 @@ function AlfaFeedSync:init()
     self.sources = {}
     self.cache = {}
     self.cache_keys = {}
+    self.evicted_history = {}
+    self.evicted_key_set = {}
+    self._pending_evictions = {}
     self.offline_queue = {}
     self.read_marks_pending = {}
     self.source_overrides = {}
@@ -387,6 +391,7 @@ function AlfaFeedSync:sync(export_dir, progress_cb)
     self:trim_cache()
     local exported = self:export_articles(
         self:_missing_epub_articles(added_articles, export_dir), export_dir, progress_cb)
+    self:commit_evictions()
     self:save_cache()
     self:backfill_word_counts()
     self:_cleanup_pending_images()

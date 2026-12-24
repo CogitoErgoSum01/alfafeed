@@ -992,6 +992,160 @@ describe("alfafeed", function()
         reset_root()
     end)
 
+    it("repeated syncs settle after retention evictions (#190)", function()
+        reset_root()
+        local plugin = AlfaFeedSync:new({})
+        local export_dir = spec_root .. "/exports"
+        plugin.buildEPUB = function(_, _, path)
+            local fh = assert(io.open(path, "w"))
+            fh:write("epub")
+            fh:close()
+            return true
+        end
+        local function twelve()
+            local items = {}
+            for i = 1, 12 do
+                table.insert(items, { title = "T" .. i, url = "https://x/" .. i, source = "Big" })
+            end
+            return items
+        end
+        plugin:addSource({
+            name = "Big", fetch_images = false, max_per_feed = 5, max_keep = 8, fetch = twelve,
+        })
+        local first = plugin:sync(export_dir)
+        assert.are.equal(5, first.added)
+        assert.are.equal(5, first.total)
+        local second = plugin:sync(export_dir)
+        assert.are.equal(5, second.added)
+        assert.are.equal(8, second.total)
+        local third = plugin:sync(export_dir)
+        assert.are.equal(2, third.added)
+        assert.are.equal(8, third.total)
+        local fourth = plugin:sync(export_dir)
+        assert.are.equal(0, fourth.added)
+        assert.are.equal(0, fourth.exported)
+        assert.are.equal(8, fourth.total)
+        reset_root()
+    end)
+
+    it("evicted history persists across reload and stays bounded by max_keep (#190)", function()
+        reset_root()
+        local plugin = AlfaFeedSync:new({})
+        plugin:addSource({
+            name = "S", fetch_images = false, max_keep = 2, fetch = function() return {} end,
+        })
+        plugin.cache = {}
+        plugin.cache_keys = {}
+        for i = 1, 5 do
+            local article = { title = "U" .. i, url = "https://u/" .. i, source = "S" }
+            table.insert(plugin.cache, article)
+            plugin.cache_keys[plugin:articleKey(article)] = true
+        end
+        plugin:trim_cache()
+        plugin:commit_evictions()
+        local fh = assert(io.open(plugin:cache_file(), "w"))
+        fh:write("return " .. serialize_value({
+            articles = plugin.cache, evicted_history = plugin.evicted_history,
+        }) .. "\n")
+        fh:close()
+        local reloaded = AlfaFeedSync:new({})
+        assert.are.equal(2, #reloaded:getCachedArticles())
+        assert.are.equal(2, #reloaded.evicted_history["S"])
+        assert.is_false(reloaded:storeArticle({ title = "U1", url = "https://u/1", source = "S" }))
+        assert.is_false(reloaded:storeArticle({ title = "U2", url = "https://u/2", source = "S" }))
+        reset_root()
+    end)
+
+    it("cancelled sync defers retention deletions so rollback keeps books (#190)", function()
+        reset_root()
+        local plugin = AlfaFeedSync:new({})
+        local export_dir = spec_root .. "/exports"
+        plugin.buildEPUB = function(_, _, path)
+            local fh = assert(io.open(path, "w"))
+            fh:write("epub")
+            fh:close()
+            return true
+        end
+        local function items(from, to)
+            local out = {}
+            for i = from, to do
+                table.insert(out, { title = "R" .. i, url = "https://r/" .. i, source = "feed" })
+            end
+            return out
+        end
+        local source = {
+            name = "feed", fetch_images = false, max_keep = 100, max_per_feed = 20,
+            fetch = function() return items(1, 3) end,
+        }
+        plugin:addSource(source)
+        local first = plugin:sync(export_dir)
+        assert.are.equal(3, first.added)
+        local fh = assert(io.open(plugin:cache_file(), "w"))
+        fh:write("return " .. serialize_value({
+            articles = plugin.cache, evicted_history = plugin.evicted_history,
+        }) .. "\n")
+        fh:close()
+        local function exists(i)
+            local handle = io.open(
+                plugin:epub_path({ title = "R" .. i, url = "https://r/" .. i, source = "feed" }, export_dir), "r")
+            if handle then
+                handle:close()
+                return true
+            end
+            return false
+        end
+        assert.is_true(exists(1))
+        source.max_keep = 2
+        source.fetch = function() return items(4, 6) end
+        local ok = pcall(function()
+            return plugin:sync(export_dir, function(phase)
+                if phase == "Building" then
+                    return false
+                end
+            end)
+        end)
+        assert.is_false(ok)
+        assert.is_true(exists(1))
+        plugin:load_cache()
+        assert.are.equal(3, #plugin:getCachedArticles())
+        assert.is_true(exists(1))
+        assert.is_true(exists(2))
+        reset_root()
+    end)
+
+    it("clean cache and clean source purge evicted history (#190)", function()
+        reset_root()
+        local plugin = AlfaFeedSync:new({})
+        plugin:addSource({
+            name = "S", fetch_images = false, max_keep = 2, fetch = function() return {} end,
+        })
+        plugin:addSource({
+            name = "T", fetch_images = false, max_keep = 1, fetch = function() return {} end,
+        })
+        plugin.cache = {}
+        plugin.cache_keys = {}
+        local seeds = {
+            { title = "U1", url = "https://u/1", source = "S" },
+            { title = "U2", url = "https://u/2", source = "S" },
+            { title = "U3", url = "https://u/3", source = "S" },
+            { title = "V1", url = "https://v/1", source = "T" },
+            { title = "V2", url = "https://v/2", source = "T" },
+        }
+        for _, article in ipairs(seeds) do
+            table.insert(plugin.cache, article)
+            plugin.cache_keys[plugin:articleKey(article)] = true
+        end
+        plugin:trim_cache()
+        plugin:commit_evictions()
+        assert.is_false(plugin:storeArticle({ title = "U1", url = "https://u/1", source = "S" }))
+        plugin:clean_source("S", spec_root .. "/exports")
+        assert.is_true(plugin:storeArticle({ title = "U1", url = "https://u/1", source = "S" }))
+        assert.is_false(plugin:storeArticle({ title = "V1", url = "https://v/1", source = "T" }))
+        plugin:clean_cache(spec_root .. "/exports")
+        assert.is_true(plugin:storeArticle({ title = "V1", url = "https://v/1", source = "T" }))
+        reset_root()
+    end)
+
     it("fetch cap helper falls back to global default", function()
         local plugin = AlfaFeedSync:new({})
         local many = {}
