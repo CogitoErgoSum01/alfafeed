@@ -3416,6 +3416,40 @@ check("option screen single page renders all rows without pager", function()
     return true
 end)
 
+check("search results preserve home navbar and footer layering", function()
+    UIManager:reset()
+    local inst = new_instance(bfile)
+    inst.path = script_dir .. "/.."
+    inst.collectAllArticles = function()
+        return {
+            { kind = "article", title = "Google AI Blog post one", source = "Google AI Blog", path = bfile, meta = "Google AI Blog", snippet = "" },
+            { kind = "article", title = "Google AI Blog post two", source = "Google AI Blog", path = bfile, meta = "Google AI Blog", snippet = "" },
+            { kind = "article", title = "Unrelated post", source = "Other Blog", path = bfile, meta = "Other Blog", snippet = "" },
+        }
+    end
+    inst:showSearchResults("google")
+    local scr = inst.screen_widget
+    expect(scr ~= nil, "search screen missing")
+    expect(scr.footer_filter == true, "search screen footer_filter=" .. tostring(scr.footer_filter))
+    expect(scr.footer_widgets ~= nil and scr.footer_widgets.filter ~= nil, "search footer filter widget missing")
+    local texts = tree_texts(scr)
+    local label_found = false
+    for _, t in ipairs(texts) do
+        if t == "Search: google (2)" then
+            label_found = true
+        end
+    end
+    expect(label_found, "search footer label missing")
+    local titles_found = {}
+    for _, t in ipairs(texts) do
+        titles_found[t] = true
+    end
+    expect(titles_found["Google AI Blog post one"] and titles_found["Google AI Blog post two"],
+        "search result titles missing")
+    expect(not titles_found["Unrelated post"], "unfiltered article leaked into search results")
+    return true
+end)
+
 check("ui modules load standalone and expose widgets", function()
     local covers = dofile(script_dir .. "/../ui/covers.lua")
     expect(type(covers.makeImage) == "function", "covers.makeImage missing")
