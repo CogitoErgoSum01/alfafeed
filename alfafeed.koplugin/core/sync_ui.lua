@@ -261,6 +261,7 @@ function AlfaFeed:syncNow()
             if keep and partial then
                 plugin:fetch_kept_images(partial.added)
                 plugin:export_articles(partial.added, self.news_dir)
+                plugin:commit_evictions()
                 plugin:save_cache()
             elseif partial then
                 for _, path in ipairs(partial.built) do

@@ -36,6 +36,17 @@ local function cache_file(self)
     return dir .. "/cache.lua"
 end
 
+local function rebuild_evicted_key_set(self)
+    self.evicted_key_set = {}
+    for _, keys in pairs(self.evicted_history or {}) do
+        if type(keys) == "table" then
+            for _, key in ipairs(keys) do
+                self.evicted_key_set[key] = true
+            end
+        end
+    end
+end
+
 local function save_cache(self)
     local path = self:cache_file()
     local LuaSettings = runtime_require("luasettings")
@@ -44,6 +55,7 @@ local function save_cache(self)
     end
     local settings = LuaSettings:open(path)
     settings:saveSetting("articles", self.cache)
+    settings:saveSetting("evicted_history", self.evicted_history or {})
     settings:saveSetting("offline_queue", self.offline_queue)
     settings:saveSetting("read_marks_pending", self.read_marks_pending or {})
     settings:saveSetting("digest_count", self.digest_count)
@@ -52,6 +64,7 @@ local function save_cache(self)
 end
 
 local function load_cache(self)
+    self._pending_evictions = {}
     local path = self:cache_file()
     local LuaSettings = runtime_require("luasettings")
     if not path or not LuaSettings then
@@ -68,6 +81,13 @@ local function load_cache(self)
                 self.cache_keys[key] = true
             end
         end
+    end
+    self.evicted_history = {}
+    self.evicted_key_set = {}
+    local history = settings:readSetting("evicted_history")
+    if type(history) == "table" then
+        self.evicted_history = history
+        rebuild_evicted_key_set(self)
     end
     local queue = settings:readSetting("offline_queue")
     if type(queue) == "table" then
@@ -254,6 +274,9 @@ local function storeArticle(self, article)
         end
         return false
     end
+    if self.evicted_key_set and self.evicted_key_set[key] then
+        return false
+    end
     self.cache_keys[key] = true
     table.insert(self.cache, article)
     return true
@@ -310,6 +333,7 @@ local function trim_cache(self)
     if not next(caps) then
         return 0
     end
+    self._pending_evictions = self._pending_evictions or {}
     local kept = {}
     local from_end = {}
     local removed = 0
@@ -326,9 +350,9 @@ local function trim_cache(self)
                 self.cache_keys[key] = nil
             end
             local path = self:epub_path(article, self._export_dir)
-            if path then
-                os.remove(path)
-            end
+            table.insert(self._pending_evictions, {
+                key = key, source = article.source, path = path, cap = cap,
+            })
         end
     end
     local restored = {}
@@ -337,6 +361,46 @@ local function trim_cache(self)
     end
     self.cache = restored
     return removed
+end
+
+local function commit_evictions(self)
+    local pending = self._pending_evictions or {}
+    self._pending_evictions = {}
+    if #pending == 0 then
+        return 0
+    end
+    self.evicted_history = self.evicted_history or {}
+    self.evicted_key_set = self.evicted_key_set or {}
+    local touched = {}
+    local committed = 0
+    for _, eviction in ipairs(pending) do
+        if eviction.path then
+            os.remove(eviction.path)
+        end
+        if eviction.key and eviction.source then
+            local list = self.evicted_history[eviction.source]
+            if not list then
+                list = {}
+                self.evicted_history[eviction.source] = list
+            end
+            if not self.evicted_key_set[eviction.key] then
+                table.insert(list, eviction.key)
+                self.evicted_key_set[eviction.key] = true
+            end
+            touched[eviction.source] = eviction.cap
+        end
+        committed = committed + 1
+    end
+    for source_name, cap in pairs(touched) do
+        local list = self.evicted_history[source_name]
+        if list and type(cap) == "number" then
+            while #list > cap do
+                table.remove(list, 1)
+            end
+        end
+    end
+    rebuild_evicted_key_set(self)
+    return committed
 end
 
 
@@ -626,6 +690,10 @@ local function clean_source(self, source_name, export_dir)
         end
     end
     self.offline_queue = kept_queue
+    if self.evicted_history then
+        self.evicted_history[source_name] = nil
+    end
+    rebuild_evicted_key_set(self)
     self:load_word_counts()
     local prefix = source_name .. "/"
     local removed_rows = 0
@@ -692,6 +760,9 @@ local function clean_cache(self, export_dir)
     end
     self.cache = {}
     self.cache_keys = {}
+    self.evicted_history = {}
+    self.evicted_key_set = {}
+    self._pending_evictions = {}
     self.offline_queue = {}
     self.digest_count = 3
     self:save_cache()
@@ -724,6 +795,7 @@ return {
     _note_fetch_outcome = _note_fetch_outcome,
     source_is_broken = source_is_broken,
     trim_cache = trim_cache,
+    commit_evictions = commit_evictions,
     make_dir = make_dir,
     getPickerItems = getPickerItems,
     news_dir = news_dir,
