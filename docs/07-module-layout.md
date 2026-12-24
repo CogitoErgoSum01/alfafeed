@@ -3,7 +3,8 @@
 Status: phase 0 audit; P1 (`util/*`), P2 (`ui/*`), P3
 (`screens/modals.lua`, `screens/news.lua`, `screens/filters.lua`), P4
 (`screens/settings.lua`, including the clean confirms), P5 (feed
-screens) and P6 (`core/*` + article end) extracted. This doc is living: each
+screens), P6 (`core/*` + article end) and P7 (`sync/parser.lua`)
+extracted. This doc is living: each
 phase updates its map rows here, and P9 aligns it fully to the shipped
 layout. Until then, rows for unextracted modules describe pre-split
 locations. Every extraction phase below is a separate, independently
@@ -420,7 +421,7 @@ composes onto `AlfaFeedSync`; shared helpers (`runtime_require` 115-122,
 | P4 | `screens/settings.lua`, `screens/modals.lua` | emulator settings/storage/modals smoke — done: confirms shipped in `screens/settings.lua` (storage-usage actions; avoids double-loading modals for class attach), `valid_server_url` moved with its only callers |
 | P5 | `screens/feed_form.lua`, `screens/source_editor.lua`, `screens/server_picker.lua`, `screens/feed_manager.lua`, `screens/add_feed.lua` | emulator editor/picker/OPML import smoke — done: editor sibling-dofiles feed_form; attach order in main loader after class |
 | P6 | `core/*` + thin `main.lua` | full e2e defaults, desktop smoke of every flow (AC3) — done: `core/articles`, `core/server_account`, `core/readstate`, `core/sync_ui` and `screens/article_end` extracted; `main.lua` keeps only lifecycle, settings persistence, navigation, loader and `makeScreen` |
-| P7 | `sync/parser.lua` (+ identity decision) | busted parser specs, harness sync checks |
+| P7 | `sync/parser.lua` (+ identity decision) | busted parser specs, harness sync checks — done: parser locals + attached methods, `spec/parser_spec.lua`; identity module deferred to P8 with its greader/readstate consumers |
 | P8 | `sync/images.lua`, `sync/greader.lua`, `sync/epub.lua`, `sync/store.lua`, `sync/readstate.lua` | busted greader specs, e2e sync scenarios, EPUB asserts |
 | P9 | docs/README references (`docs/04-sync.md`, README, `docs/03` if test paths moved) | AC1 measurement: per-file line counts listed in PR body; close #94 |
 
