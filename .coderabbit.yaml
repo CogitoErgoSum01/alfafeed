@@ -1,0 +1,12 @@
+language: "en-US"
+reviews:
+  auto_review:
+    enabled: true
+  high_level_summary: true
+  collapse_walkthrough: true
+  poem: false
+  path_filters:
+    - "!**/*.po"
+    - "!**/*.pot"
+    - "!**/vendor/**"
+    - "!**/*.zip"
