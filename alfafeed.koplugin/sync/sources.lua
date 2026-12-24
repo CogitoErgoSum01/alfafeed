@@ -127,8 +127,8 @@ local function load_opml_sources(self)
             origin = "opml",
         }
         applySourceOptions(source, override)
-        source.fetch = function()
-            return self:_fetch_by_transport(source)
+        source.fetch = function(for_sync)
+            return self:_fetch_by_transport(source, for_sync)
         end
         self:addSource(source)
     end
@@ -151,8 +151,8 @@ local function load_opml_sources(self)
                 fetch_images = override.fetch_images ~= false,
             }
             applySourceOptions(source, override)
-            source.fetch = function()
-                return self:_fetch_by_transport(source)
+            source.fetch = function(for_sync)
+                return self:_fetch_by_transport(source, for_sync)
             end
             self:addSource(source)
             added = added + 1
@@ -233,8 +233,8 @@ local function add_source(self, name, url, enabled, fetch_images, opts)
         fetch_images = record.fetch_images,
     }
     applySourceOptions(source, record)
-    source.fetch = function()
-        return self:_fetch_by_transport(source)
+    source.fetch = function(for_sync)
+        return self:_fetch_by_transport(source, for_sync)
     end
     self:addSource(source)
     self:save_source_overrides()
