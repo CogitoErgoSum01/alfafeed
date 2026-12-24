@@ -1,8 +1,9 @@
 # Module layout audit
 
 Status: phase 0 audit; P1 (`util/*`), P2 (`ui/*`), P3
-(`screens/modals.lua`, `screens/news.lua`, `screens/filters.lua`) and P4
-(`screens/settings.lua`, including the clean confirms) extracted. This doc is living: each
+(`screens/modals.lua`, `screens/news.lua`, `screens/filters.lua`), P4
+(`screens/settings.lua`, including the clean confirms) and P5 (feed
+screens) extracted. This doc is living: each
 phase updates its map rows here, and P9 aligns it fully to the shipped
 layout. Until then, rows for unextracted modules describe pre-split
 locations. Every extraction phase below is a separate, independently
@@ -417,7 +418,7 @@ composes onto `AlfaFeedSync`; shared helpers (`runtime_require` 115-122,
 | P2 | `ui/*` (row, nav, settings_row, covers) | harness widget checks, emulator list/blog screenshot — done: sibling-`dofile` ui modules, harness standalone-load check |
 | P3 | `screens/news.lua`, `screens/filters.lua` | e2e defaults incl. `filter_pagination`, emulator home/filters smoke — done: modals primitives extracted first (P3a), filters attach to the `AlfaFeed` class at load (P3c) |
 | P4 | `screens/settings.lua`, `screens/modals.lua` | emulator settings/storage/modals smoke — done: confirms shipped in `screens/settings.lua` (storage-usage actions; avoids double-loading modals for class attach), `valid_server_url` moved with its only callers |
-| P5 | `screens/feed_form.lua`, `screens/source_editor.lua`, `screens/server_picker.lua`, `screens/feed_manager.lua`, `screens/add_feed.lua` | emulator editor/picker/OPML import smoke |
+| P5 | `screens/feed_form.lua`, `screens/source_editor.lua`, `screens/server_picker.lua`, `screens/feed_manager.lua`, `screens/add_feed.lua` | emulator editor/picker/OPML import smoke — done: editor sibling-dofiles feed_form; attach order in main loader after class |
 | P6 | `core/*` + thin `main.lua` | full e2e defaults, desktop smoke of every flow (AC3) |
 | P7 | `sync/parser.lua` (+ identity decision) | busted parser specs, harness sync checks |
 | P8 | `sync/images.lua`, `sync/greader.lua`, `sync/epub.lua`, `sync/store.lua`, `sync/readstate.lua` | busted greader specs, e2e sync scenarios, EPUB asserts |
