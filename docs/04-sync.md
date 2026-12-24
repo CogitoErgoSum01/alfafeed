@@ -1,8 +1,11 @@
 # Sync inside AlfaFeed
 
 Guide: how sync works inside the single `alfafeed.koplugin` plugin.
-The list UI lives in `main.lua`; the sync backend is the `sync.lua`
-module in the same plugin folder.
+The plugin entry is `main.lua` (lifecycle, settings, navigation) with
+screens in `screens/`, widgets in `ui/` and data assembly in `core/`;
+the sync backend entry is `sync.lua` (orchestration) with submodules in
+`sync/` (`parser`, `images`, `greader`, `epub`, `store`, `sources`,
+`readstate`, `identity`). See `docs/07-module-layout.md` for the map.
 
 Flow:
 
@@ -39,7 +42,7 @@ Notes:
   record from `sources.lua` if unwanted.
 - Sync skips sources with `enabled` off entirely. For enabled
   sources with `fetch_images` on, sync downloads article images
-  (`fetch_source_images` in `sync.lua`): remote images are fetched,
+  (`fetch_source_images` in `sync/images.lua`): remote images are fetched,
   validated (JPEG/PNG/GIF/WebP, 2MB cap), embedded in the EPUB, and
   chapter references rewritten to the embedded files, so articles
   render offline. Images that fail to fetch are dropped from the
@@ -54,7 +57,7 @@ Notes:
   saved) or roll back (EPUBs built by this run are deleted, temp
   images cleaned, cache file left as it was before the sync).
   On Keep, missing article images are fetched first for the kept
-  set (`fetch_kept_images` in `sync.lua`, sources with
+  set (`fetch_kept_images` in `sync/images.lua`, sources with
   `fetch_images` on only), so kept EPUBs embed images exactly like
   completed-sync EPUBs. EPUB body HTML is escaped for stray
   ampersands and less-than signs that do not form entities or tags

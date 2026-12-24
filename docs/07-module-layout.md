@@ -1,14 +1,15 @@
 # Module layout audit
 
-Status: phase 0 audit; P1 (`util/*`), P2 (`ui/*`), P3
+Status: refactor complete (P0-P9 shipped); phase 0 audit; P1 (`util/*`), P2 (`ui/*`), P3
 (`screens/modals.lua`, `screens/news.lua`, `screens/filters.lua`), P4
 (`screens/settings.lua`, including the clean confirms), P5 (feed
 screens), P6 (`core/*` + article end), P7 (`sync/parser.lua`) and P8
 (`sync/images`, `sync/greader`, `sync/epub`, `sync/store`,
-`sync/sources`, `sync/readstate`, `sync/identity`) extracted. This doc is living: each
-phase updates its map rows here, and P9 aligns it fully to the shipped
-layout. Until then, rows for unextracted modules describe pre-split
-locations. Every extraction phase below is a separate, independently
+`sync/sources`, `sync/readstate`, `sync/identity`) extracted. This doc
+now describes the shipped layout: module tables name the current
+files, line ranges refer to the pre-split basis commit where each
+definition lived, and the phase plan below is the historical record of
+how the split landed. Every extraction phase below was a separate, independently
 mergeable change with the gates from issue #94 (busted + harness +
 luacheck + e2e/smoke) green before merge.
 
@@ -411,6 +412,13 @@ composes onto `AlfaFeedSync`; shared helpers (`runtime_require` 115-122,
   `wordcounts.lua`, settings and EPUB output must read unchanged
   (AC4). No phase renames keys or files.
 
+Resolution: every risk above materialized as anticipated and was handled
+per phase — closure capture avoided by whole-chunk moves, navigation
+cycles broken with the attach pattern, harness stubs verified per
+phase, zip/sandbox subdirectory inclusion verified at P1, sync
+submodule anchor resolved as chunk-path `dofile` at P7, and persisted
+formats left untouched (harness fixtures + e2e green at every phase).
+
 ## Phase plan (each phase independently mergeable)
 
 | Phase | Touch | Gate beyond the standard suite |
@@ -424,7 +432,7 @@ composes onto `AlfaFeedSync`; shared helpers (`runtime_require` 115-122,
 | P6 | `core/*` + thin `main.lua` | full e2e defaults, desktop smoke of every flow (AC3) — done: `core/articles`, `core/server_account`, `core/readstate`, `core/sync_ui` and `screens/article_end` extracted; `main.lua` keeps only lifecycle, settings persistence, navigation, loader and `makeScreen` |
 | P7 | `sync/parser.lua` (+ identity decision) | busted parser specs, harness sync checks — done: parser locals + attached methods, `spec/parser_spec.lua`; identity module deferred to P8 with its greader/readstate consumers |
 | P8 | `sync/images.lua`, `sync/greader.lua`, `sync/epub.lua`, `sync/store.lua`, `sync/readstate.lua` | busted greader specs, e2e sync scenarios, EPUB asserts — done: plus `sync/sources.lua` and `sync/identity.lua` (identity decision from P7); `sync.lua` keeps orchestration only (init, log/report, transport fetch, sync loop, compat surface) |
-| P9 | docs/README references (`docs/04-sync.md`, README, `docs/03` if test paths moved) | AC1 measurement: per-file line counts listed in PR body; close #94 |
+| P9 | docs/README references (`docs/04-sync.md`, README, `docs/03` if test paths moved) | AC1 measurement: per-file line counts listed in PR body; close #94 — done: `docs/04`/`docs/06` references aligned, this doc finalized to shipped state, counts in AC traceability above |
 
 Standard suite per phase (from `CONTRIBUTING.md` / `docs/03-dev-setup.md`):
 `luacheck alfafeed.koplugin/sync.lua alfafeed.koplugin/_meta.lua`
@@ -436,17 +444,21 @@ Standard suite per phase (from `CONTRIBUTING.md` / `docs/03-dev-setup.md`):
 
 | AC | Satisfied by |
 |---|---|
-| 1. Smaller `main.lua`/`sync.lua`; parser, sync pipeline, screens, editor in dedicated modules | P1-P8; measured at P9 |
+| 1. Smaller `main.lua`/`sync.lua`; parser, sync pipeline, screens, editor in dedicated modules | P1-P8; measured at P9: `main.lua` 4,706 -> 273 lines, `sync.lua` 2,451 -> 419 lines, largest shipped file `sync/store.lua` 738 lines, 33 plugin Lua files totaling 8,006 lines (was 3 files, 7,164 lines) |
 | 2. Suites pass per phase without weakened assertions | Every phase gate; spec/harness path updates only |
 | 3. Desktop smoke unchanged | Per-phase emulator smoke of touched screens; full AC3 sweep at P6 |
 | 4. Persisted state reads unchanged, no migration | Move-only diffs (rule 3); harness persisted-state fixtures per phase |
 | 5. Docs/README match new layout | P9 |
 
-## Open questions for the maintainer
+## Decisions recorded during the split
 
-1. Subdirectory layout (`util/`, `ui/`, `screens/`, `core/`, `sync/`)
-   as proposed, or flat files in the plugin root next to `sync.lua`?
-2. Is `docs/07-module-layout.md` the right home/name for this audit, or
-   should it live beside `docs/04-sync.md` as a section?
-3. Next `/work` target after P0: P1 (`util/*`) as the first extraction?
-4. Phase 7 path anchor for `sync/*` submodules (rule 2 options)?
+1. Subdirectory layout shipped as proposed (`util/`, `ui/`, `screens/`,
+   `core/`, `sync/`), loaded via chunk-path `dofile`; zip and e2e
+   sandbox inclusion of subdirectories verified at P1.
+2. This doc stays at `docs/07-module-layout.md` as the permanent module
+   map (kept aligned per phase, finalized at P9).
+3. P1 (`util/*`) was the first extraction, as proposed.
+4. Sync submodule anchor shipped at P7: `sync.lua` derives its plugin
+   directory from `debug.getinfo` chunk source and dofiles
+   `sync/<module>.lua`; submodules are plain local functions attached
+   back onto `AlfaFeedSync`.
