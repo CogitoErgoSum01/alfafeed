@@ -3513,6 +3513,38 @@ check("feed screen modules load standalone and attach", function()
     return true
 end)
 
+check("core modules load standalone and attach", function()
+    local fake = {}
+    assert(loadfile(script_dir .. "/../core/articles.lua"))(fake)
+    for _, name in ipairs({ "loadCategoryMap", "saveCategoryMap", "saveCategoryForSource", "_openedArticlePaths",
+        "_markArticleOpened", "_applyReadPaths", "categoryForSource", "sourceDisplayFlags", "availableCategories",
+        "itemMatchesFilter", "filterLabel", "listSources", "_readingTimeLabel", "collectArticles",
+        "_clearRandomOrder", "collectAllArticles" }) do
+        expect(type(fake[name]) == "function", "articles." .. name .. " missing")
+    end
+    local fake2 = {}
+    assert(loadfile(script_dir .. "/../core/server_account.lua"))(fake2)
+    for _, name in ipairs({ "_diskServerTrio", "_refreshServerAccount", "_tcp_connect", "_hostReachable", "_serverAccount" }) do
+        expect(type(fake2[name]) == "function", "server_account." .. name .. " missing")
+    end
+    local fake3 = {}
+    assert(loadfile(script_dir .. "/../core/readstate.lua"))(fake3)
+    for _, name in ipairs({ "_networkOnline", "_runReadStateSync", "_flushPendingReadMarks", "_scheduleReadStateSync", "onNetworkConnected" }) do
+        expect(type(fake3[name]) == "function", "readstate." .. name .. " missing")
+    end
+    local fake4 = {}
+    assert(loadfile(script_dir .. "/../core/sync_ui.lua"))(fake4)
+    expect(type(fake4.syncNow) == "function", "sync_ui.syncNow missing")
+    local fake5 = {}
+    assert(loadfile(script_dir .. "/../screens/article_end.lua"))(fake5)
+    for _, name in ipairs({ "isNewsEpub", "neighborArticlePaths", "nextArticlePath", "prevArticlePath",
+        "backToNewsList", "closeEndDocumentWidgets", "showEndOfArticleDialog", "onEndOfBook", "openArticle",
+        "openFolderInFM", "showArticleActions", "confirmDelete" }) do
+        expect(type(fake5[name]) == "function", "article_end." .. name .. " missing")
+    end
+    return true
+end)
+
 print(string.format("passes=%d failures=%d", passes, failures))
 os.execute("rm -rf " .. tmpbase)
 if failures > 0 then os.exit(1) end
