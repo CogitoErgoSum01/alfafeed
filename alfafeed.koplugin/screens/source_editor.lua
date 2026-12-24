@@ -405,7 +405,7 @@ function AlfaFeed:openSourceEditor(sync_plugin, source, preset)
         fetch_images = fetch_images,
         show_parent = self,
         on_back = function() self:showFeedManager() end,
-        on_close = function() self:showFeedManager() end,
+        on_close = function() self:showAllArticles() end,
         on_edit_url = function() editField("url") end,
         on_edit_name = function() editField("name") end,
         on_edit_category = function() editField("category") end,

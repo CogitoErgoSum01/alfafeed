@@ -879,6 +879,29 @@ check("feeds close button returns home instead of closing plugin", function()
     return true
 end)
 
+check("editor X button returns home while back returns to feeds list", function()
+    UIManager:reset()
+    write_test_opml()
+    local inst = new_instance(bfile)
+    inst.path = script_dir .. "/.."
+    local sync_plugin = inst:loadSyncPlugin()
+    expect(sync_plugin ~= nil, "sync plugin unavailable")
+    local home_called, manager_called = false, false
+    inst.showAllArticles = function() home_called = true end
+    inst.showFeedManager = function() manager_called = true end
+    inst:openSourceEditor(sync_plugin, sync_plugin.sources[1])
+    local form = inst.screen_widget
+    expect(form ~= nil and form.title == "Edit feed", "edit form not shown")
+    form.on_close()
+    expect(home_called, "editor X did not return home")
+    expect(not manager_called, "editor X returned to feeds list")
+    home_called, manager_called = false, false
+    form.on_back()
+    expect(manager_called, "editor back did not return to feeds list")
+    expect(not home_called, "editor back returned home")
+    return true
+end)
+
 check("advanced articles per sync persists per source and leaves opml untouched", function()
     UIManager:reset()
     write_test_opml()
