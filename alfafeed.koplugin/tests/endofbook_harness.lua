@@ -3351,12 +3351,12 @@ check("option screen paginates long lists with pager and swipe", function()
     titles = visible_row_titles(scr)
     expect(titles[1] == "Feed" .. (scr._page_size + 1),
         "page2 first row=" .. tostring(titles[1]))
-    scr:onSwipe({ direction = "west" })
+    scr:onSwipe(nil, { direction = "west" })
     UIManager:flush()
     titles = visible_row_titles(scr)
     expect(titles[1] == "Feed" .. (scr._page_size * 2 + 1) or scr._page == scr._pages,
         "swipe west did not advance: first=" .. tostring(titles[1]) .. " page=" .. tostring(scr._page))
-    scr:onSwipe({ direction = "east" })
+    scr:onSwipe(nil, { direction = "east" })
     UIManager:flush()
     titles = visible_row_titles(scr)
     expect(titles[1] == "Feed" .. (scr._page_size + 1),

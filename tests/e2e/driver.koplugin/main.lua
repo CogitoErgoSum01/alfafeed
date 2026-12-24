@@ -1091,6 +1091,15 @@ function E2EDriver:runFilterPaginationScenario(config, lines, finish)
     end)
     table.insert(steps, function()
         local option_screen = inst._option_screen
+        local Event = require("ui/event")
+        local before = option_screen and option_screen._page or 0
+        option_screen:handleEvent(Event:new("Swipe", nil, { direction = "west" }))
+        table.insert(lines, "swipe_west_turned=" .. tostring(option_screen ~= nil and option_screen._page == before + 1))
+        option_screen:handleEvent(Event:new("Swipe", nil, { direction = "east" }))
+        table.insert(lines, "swipe_east_back=" .. tostring(option_screen ~= nil and option_screen._page == before))
+    end)
+    table.insert(steps, function()
+        local option_screen = inst._option_screen
         local function find_pager_next(root)
             local seen = {}
             local function walk(node)
