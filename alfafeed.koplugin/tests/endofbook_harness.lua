@@ -3481,6 +3481,17 @@ check("screens modules load standalone and attach", function()
     return true
 end)
 
+check("settings module loads standalone and attaches", function()
+    local fake = {}
+    local ret = assert(loadfile(script_dir .. "/../screens/settings.lua"))(fake)
+    expect(type(ret) == "table" and type(ret.SettingsScreen) == "table", "settings.SettingsScreen missing")
+    for _, name in ipairs({ "showSettings", "showServersList", "showServerAccount", "_testServerConnection",
+        "showStorage", "showStorageUsage", "_storageUsageBack", "confirmCleanSource", "confirmCleanCache" }) do
+        expect(type(fake[name]) == "function", "settings." .. name .. " missing")
+    end
+    return true
+end)
+
 print(string.format("passes=%d failures=%d", passes, failures))
 os.execute("rm -rf " .. tmpbase)
 if failures > 0 then os.exit(1) end

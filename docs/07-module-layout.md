@@ -1,8 +1,8 @@
 # Module layout audit
 
-Status: phase 0 audit; P1 (`util/*`), P2 (`ui/*`) and P3
-(`screens/modals.lua`, `screens/news.lua`, `screens/filters.lua`)
-extracted. This doc is living: each
+Status: phase 0 audit; P1 (`util/*`), P2 (`ui/*`), P3
+(`screens/modals.lua`, `screens/news.lua`, `screens/filters.lua`) and P4
+(`screens/settings.lua`, including the clean confirms) extracted. This doc is living: each
 phase updates its map rows here, and P9 aligns it fully to the shipped
 layout. Until then, rows for unextracted modules describe pre-split
 locations. Every extraction phase below is a separate, independently
@@ -210,6 +210,8 @@ with constructor/callback parameters (the only non-mechanical part).
 | 2259-2305 | `AlfaFeed:showStorage` |
 | 2306-2348 | `AlfaFeed:showStorageUsage` |
 | 2349-2353 | `AlfaFeed:_storageUsageBack` |
+| 2372-2441 | `AlfaFeed:confirmCleanSource` |
+| 2442-2476 | `AlfaFeed:confirmCleanCache` |
 
 ### screens/modals.lua
 
@@ -217,8 +219,6 @@ with constructor/callback parameters (the only non-mechanical part).
 |---|---|
 | 2354-2362 | `bold_modal_title` |
 | 2363-2371 | `close_modal` |
-| 2372-2441 | `AlfaFeed:confirmCleanSource` |
-| 2442-2476 | `AlfaFeed:confirmCleanCache` |
 | 2477-2566 | `modal_row` |
 
 ### screens/add_feed.lua (callbacks: open editor, reload sources)
@@ -351,7 +351,7 @@ with constructor/callback parameters (the only non-mechanical part).
 | 1508-1518 | `AlfaFeed:loadSyncPlugin` (generalized loader lives here) |
 | 1834-1861 | `AlfaFeed:makeScreen` |
 
-Coverage check: 7 + 4 + 3 + 6 + 4 + 4 + 3 + 3 + 9 + 10 + 5 + 5 + 1 + 3 +
+Coverage check: 7 + 4 + 3 + 6 + 4 + 4 + 3 + 3 + 9 + 12 + 3 + 5 + 1 + 3 +
 1 + 1 + 6 + 12 + 16 + 6 + 5 + 1 + 13 = 128 definitions. Every
 column-0 definition in `main.lua` appears exactly once above.
 
@@ -416,7 +416,7 @@ composes onto `AlfaFeedSync`; shared helpers (`runtime_require` 115-122,
 | P1 | `util/*` extraction, loader helper | busted spec (pure logic), zip/sandbox subdir verification — done: chunk-path `dofile` loader, `spec/util_spec.lua` |
 | P2 | `ui/*` (row, nav, settings_row, covers) | harness widget checks, emulator list/blog screenshot — done: sibling-`dofile` ui modules, harness standalone-load check |
 | P3 | `screens/news.lua`, `screens/filters.lua` | e2e defaults incl. `filter_pagination`, emulator home/filters smoke — done: modals primitives extracted first (P3a), filters attach to the `AlfaFeed` class at load (P3c) |
-| P4 | `screens/settings.lua`, `screens/modals.lua` | emulator settings/storage/modals smoke |
+| P4 | `screens/settings.lua`, `screens/modals.lua` | emulator settings/storage/modals smoke — done: confirms shipped in `screens/settings.lua` (storage-usage actions; avoids double-loading modals for class attach), `valid_server_url` moved with its only callers |
 | P5 | `screens/feed_form.lua`, `screens/source_editor.lua`, `screens/server_picker.lua`, `screens/feed_manager.lua`, `screens/add_feed.lua` | emulator editor/picker/OPML import smoke |
 | P6 | `core/*` + thin `main.lua` | full e2e defaults, desktop smoke of every flow (AC3) |
 | P7 | `sync/parser.lua` (+ identity decision) | busted parser specs, harness sync checks |
