@@ -222,6 +222,11 @@ describe("greader account transport", function()
             assert.is_nil(err)
             assert.are.equal(1, #articles)
             assert.are.equal("i1", articles[1].server_id)
+            local for_sync, sync_err = inst:_fetch_account_source(
+                { name = "Src", server_id = "feed/http://x/feed", max_per_feed = 1 }, true)
+            assert.is_nil(sync_err)
+            assert.are.equal(4, #for_sync)
+            assert.are.equal("i4", for_sync[4].server_id)
         end)
     end)
 

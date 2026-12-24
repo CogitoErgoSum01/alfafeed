@@ -265,7 +265,7 @@ local function _greader_parse_stream_items(self, decoded, source_name)
     return out
 end
 
-local function _fetch_account_source(self, source)
+local function _fetch_account_source(self, source, for_sync)
     if not self:_greader_account() then
         return {}, "server account not configured"
     end
@@ -299,6 +299,9 @@ local function _fetch_account_source(self, source)
         end
     end
     self:_log("dbg", "AlfaFeed account fetch:", source.name or "?", "items=" .. #articles)
+    if for_sync then
+        return articles
+    end
     return self:_cap_fetched(articles, source.max_per_feed)
 end
 

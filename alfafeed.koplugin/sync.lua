@@ -239,14 +239,15 @@ function AlfaFeedSync:fetch_raw(url, timeout_s, opts)
     return payload
 end
 
-function AlfaFeedSync:_fetch_by_transport(source)
+function AlfaFeedSync:_fetch_by_transport(source, for_sync)
     if source.transport == "account" then
-        return self:_fetch_account_source(source)
+        return self:_fetch_account_source(source, for_sync)
     end
     return self:fetch_feed(source.url, source.name, {
         date_preference = source.date_preference,
         fetch_timeout = source.fetch_timeout,
         max_per_feed = source.max_per_feed,
+        for_sync = for_sync,
     })
 end
 
@@ -258,10 +259,15 @@ function AlfaFeedSync:probe_feed(url)
     return self:parse_probe(xml, url)
 end
 
-function AlfaFeedSync:_cap_fetched(articles, cap)
+function AlfaFeedSync:_feed_cap(cap)
     if type(cap) ~= "number" or cap <= 0 then
         cap = self.max_per_feed
     end
+    return math.floor(cap)
+end
+
+function AlfaFeedSync:_cap_fetched(articles, cap)
+    cap = self:_feed_cap(cap)
     while #articles > cap do
         table.remove(articles)
     end
@@ -276,6 +282,9 @@ function AlfaFeedSync:fetch_feed(url, source_name, opts)
     end
     local articles = self:parse_feed(xml, source_name, opts.date_preference)
     self:_log("dbg", "AlfaFeed parse:", source_name, "items=" .. #articles)
+    if opts.for_sync then
+        return articles
+    end
     return self:_cap_fetched(articles, opts.max_per_feed)
 end
 
@@ -334,11 +343,16 @@ function AlfaFeedSync:sync(export_dir, progress_cb)
             self:_report(progress_cb, "Fetching", source.name or source.url or "?",
                 source_i, #self.sources, images_fetched, images_failed, source.name or "")
             self:_log("dbg", "AlfaFeed sync feed start:", source.name or source.url or "?")
-            local ok, result, err = pcall(source.fetch)
+            -- Read past cached or filtered items; the per-feed cap counts only new articles.
+            local ok, result, err = pcall(source.fetch, true)
             if ok and type(result) == "table" and err == nil then
                 fetched_total = fetched_total + #result
                 local new_articles = {}
+                local cap = self:_feed_cap(source.max_per_feed)
                 for _, article in ipairs(result) do
+                    if #new_articles >= cap then
+                        break
+                    end
                     if self:article_matches_keywords(article, source) and self:storeArticle(article) then
                         table.insert(added_articles, article)
                         table.insert(new_articles, article)

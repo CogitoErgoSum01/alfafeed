@@ -967,6 +967,31 @@ describe("alfafeed", function()
         assert.are.equal("A", articles[1].title)
     end)
 
+    it("sync stores successive batches of new articles from the same feed", function()
+        reset_root()
+        local plugin = AlfaFeedSync:new({})
+        local saved = fake_body
+        fake_body = "<rss><channel>"
+            .. "<item><title>A</title><link>https://x/a</link></item>"
+            .. "<item><title>B</title><link>https://x/b</link></item>"
+            .. "<item><title>C</title><link>https://x/c</link></item>"
+            .. "<item><title>D</title><link>https://x/d</link></item>"
+            .. "<item><title>E</title><link>https://x/e</link></item>"
+            .. "</channel></rss>"
+        assert.is_true(plugin:add_source("Feed", "https://x/feed", true, false, { max_per_feed = 2 }))
+        local first = plugin:sync()
+        local second = plugin:sync()
+        local third = plugin:sync()
+        local fourth = plugin:sync()
+        fake_body = saved
+        assert.are.equal(2, first.added)
+        assert.are.equal(2, second.added)
+        assert.are.equal(1, third.added)
+        assert.are.equal(0, fourth.added)
+        assert.are.equal(5, fourth.total)
+        reset_root()
+    end)
+
     it("fetch cap helper falls back to global default", function()
         local plugin = AlfaFeedSync:new({})
         local many = {}

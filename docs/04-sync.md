@@ -14,8 +14,9 @@ Flow:
 2. The **Sync** button in the AlfaFeed list loads `sync.lua` from the
    plugin folder (`plugins/alfafeed.koplugin/sync.lua` as fallback),
    instantiates `AlfaFeedSync`, and calls `sync(news_dir)`.
-3. Sync fetches every source (RSS/Atom, up to 20 articles per feed),
-   skips dead sources, merges into the persistent cache
+3. Sync fetches every source (RSS/Atom or account), skips dead sources,
+   and merges up to the configured number of new articles per feed (20 by
+   default) into the persistent cache
    (`<data>/alfafeed/cache.lua`) deduplicated by
    `url`/`link`/`id`/`title`, and flushes
    the offline queue pending in that cache file.
@@ -25,7 +26,8 @@ Flow:
    `<data>/alfafeed_downloads/`).
 5. AlfaFeed refreshes its list. Tapping an article opens it in the
    KOReader Reader through AlfaFeed's `openArticle`.
-6. Re-sync adds zero duplicates and exports zero new EPUBs.
+6. Re-sync skips cached duplicates and can pick up additional articles from
+   the same feed response until all have been stored, subject to retention limits.
 
 Notes:
 
