@@ -3416,6 +3416,22 @@ check("option screen single page renders all rows without pager", function()
     return true
 end)
 
+check("ui modules load standalone and expose widgets", function()
+    local covers = dofile(script_dir .. "/../ui/covers.lua")
+    expect(type(covers.makeImage) == "function", "covers.makeImage missing")
+    expect(type(covers.epubCoverImage) == "function", "covers.epubCoverImage missing")
+    expect(type(covers.findSidecarImage) == "function", "covers.findSidecarImage missing")
+    expect(type(covers.ensureItemCover) == "function", "covers.ensureItemCover missing")
+    local row_mod = dofile(script_dir .. "/../ui/row.lua")
+    expect(type(row_mod.Row) == "table" and type(row_mod.Row.init) == "function", "row.Row missing")
+    local nav = dofile(script_dir .. "/../ui/nav.lua")
+    expect(type(nav.fileIcon) == "function" and type(nav.iconBtn) == "function"
+        and type(nav.buildNavBar) == "function", "nav exports missing")
+    local srow = dofile(script_dir .. "/../ui/settings_row.lua")
+    expect(type(srow.SettingsRow) == "table" and type(srow.SettingsRow.init) == "function", "settings_row missing")
+    return true
+end)
+
 print(string.format("passes=%d failures=%d", passes, failures))
 os.execute("rm -rf " .. tmpbase)
 if failures > 0 then os.exit(1) end
