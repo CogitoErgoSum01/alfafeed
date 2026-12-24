@@ -3366,7 +3366,9 @@ function AlfaFeed:showSearchResults(query, keep_stack)
             table.insert(items, it)
         end
     end
-    self:makeScreen(T(_("Search: %1 (%2)"), query, #items), items)
+    local q = query
+    if #q > 20 then q = q:sub(1, 20) .. "…" end
+    self:makeScreen("", items, { footer_filter = true, footer_text = T(_("Search: %1 (%2)"), q, #items) })
 end
 
 function AlfaFeed:openSearch()
