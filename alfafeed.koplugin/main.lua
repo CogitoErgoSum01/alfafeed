@@ -35,6 +35,28 @@ local util = require("util")
 local _ = require("gettext")
 local Screen = Device.screen
 local T = require("ffi/util").template
+local plugin_dir = assert(debug.getinfo(1, "S").source:match("^@(.*)/[^/]*$"), "alfafeed: cannot resolve plugin directory")
+local paths = dofile(plugin_dir .. "/util/paths.lua")
+local dates = dofile(plugin_dir .. "/util/dates.lua")
+local order = dofile(plugin_dir .. "/util/order.lua")
+local snippets = dofile(plugin_dir .. "/util/snippets.lua")
+local normalizePath = paths.normalizePath
+local basename = paths.basename
+local dirname = paths.dirname
+local lower = paths.lower
+local stripExt = paths.stripExt
+local isNewsFile = paths.isNewsFile
+local fileMtime = paths.fileMtime
+local normalize_order_by = order.normalize_order_by
+local parse_published_epoch = dates.parse_published_epoch
+local random_seed_value = order.random_seed_value
+local arrange_random_no_adjacent = order.arrange_random_no_adjacent
+local ageText = snippets.ageText
+local contains = snippets.contains
+local cleanSnippet = snippets.cleanSnippet
+local epubSnippet = snippets.epubSnippet
+local readSnippetFromFile = snippets.readSnippetFromFile
+local ensureItemSnippet = snippets.ensureItemSnippet
 local show_modal
 local close_modal_backdrop
 local show_feedback_modal
@@ -59,207 +81,11 @@ local AlfaFeed = WidgetContainer:extend{
     filters_widget = nil,
 }
 
-local function normalizePath(path)
-    if not path or path == "" then return nil end
-    path = tostring(path):gsub("/+$", "")
-    if path == "" then return nil end
-    return path .. "/"
-end
-
-local function basename(path) return tostring(path):match("([^/]+)$") or tostring(path) end
-local function dirname(path) return tostring(path):match("^(.*)/[^/]+$") or tostring(path) end
-local function lower(s) return tostring(s or ""):lower() end
-local function stripExt(name) return (tostring(name):gsub("%.[^%.]+$", "")) end
-
-local function isNewsFile(name)
-    local n = lower(name)
-    return n:match("%.epub$") or n:match("%.html?$") or n:match("%.cbz$") or n:match("%.pdf$") or n:match("%.md$")
-end
-
-local function fileMtime(path)
-    local attr = lfs.attributes(path, "modification")
-    return tonumber(attr) or 0
-end
-
-local function ageText(mtime)
-    if not mtime or mtime <= 0 then return "" end
-    local delta = os.time() - mtime
-    if delta < 0 then delta = 0 end
-    if delta < 60 then return _("just now") end
-    if delta < 3600 then return T(_("%1 min ago"), math.floor(delta / 60)) end
-    if delta < 86400 then return T(_("%1 h ago"), math.floor(delta / 3600)) end
-    if delta < 7 * 86400 then return T(_("%1 d ago"), math.floor(delta / 86400)) end
-    return os.date("%Y-%m-%d", mtime)
-end
-
-local ORDER_BY_VALUES = {
-    date_added = true, date_published = true, feed = true, name = true,
-    random = true, read = true, unread = true,
-}
-
-local function normalize_order_by(value)
-    if value and ORDER_BY_VALUES[value] then
-        return value
-    end
-    return "random"
-end
-
 AlfaFeed._normalize_order_by = normalize_order_by
-
-local ORDER_MONTHS = {
-    jan = 1, feb = 2, mar = 3, apr = 4, may = 5, jun = 6,
-    jul = 7, aug = 8, sep = 9, oct = 10, nov = 11, dec = 12,
-}
-
-local ORDER_TZ_OFFSETS = {
-    gmt = 0, utc = 0, ut = 0, z = 0,
-    est = -5 * 3600, edt = -4 * 3600, cst = -6 * 3600, cdt = -5 * 3600,
-    mst = -7 * 3600, mdt = -6 * 3600, pst = -8 * 3600, pdt = -7 * 3600,
-}
-
-local function order_tz_offset(token)
-    if token == nil or token == "" then
-        return 0
-    end
-    local offset = ORDER_TZ_OFFSETS[token:lower()]
-    if offset ~= nil then
-        return offset
-    end
-    local sign = token:sub(1, 1)
-    if sign == "+" or sign == "-" then
-        local digits = token:sub(2):gsub(":", "")
-        local hh = tonumber(digits:sub(1, 2))
-        local mm = tonumber(digits:sub(3, 4)) or 0
-        if hh then
-            local value = hh * 3600 + mm * 60
-            if sign == "-" then
-                value = -value
-            end
-            return value
-        end
-    end
-    return 0
-end
-
-local function order_days_from_civil(year, month, day)
-    local y = year
-    if month <= 2 then
-        y = y - 1
-    end
-    local era = math.floor(y / 400)
-    local yoe = y - era * 400
-    local mp = (month + 9) % 12
-    local doy = math.floor((153 * mp + 2) / 5) + day - 1
-    local doe = yoe * 365 + math.floor(yoe / 4) - math.floor(yoe / 100) + doy
-    return era * 146097 + doe - 719468
-end
-
-local function order_epoch_from_parts(year, month, day, hour, minute, second, tz_token)
-    if not (year and month and day) then
-        return nil
-    end
-    return order_days_from_civil(year, month, day) * 86400
-        + (hour or 0) * 3600 + (minute or 0) * 60 + (second or 0)
-        - order_tz_offset(tz_token)
-end
-
-local function parse_published_epoch(value)
-    if type(value) == "number" then
-        return math.floor(value)
-    end
-    if type(value) ~= "string" then
-        return nil
-    end
-    local s = value:gsub("^%s+", ""):gsub("%s+$", "")
-    if s:match("^%d+$") then
-        return tonumber(s)
-    end
-    local day, mon, year, hh, mm, ss, tz =
-        s:match("^%a+,?%s+(%d+)%s+(%a+)%s+(%d+)%s+(%d+):(%d+):(%d+)%s+(%S+)")
-    if not day then
-        day, mon, year, hh, mm, ss, tz =
-            s:match("^%s*(%d+)%s+(%a+)%s+(%d+)%s+(%d+):(%d+):(%d+)%s+(%S+)")
-    end
-    if day then
-        return order_epoch_from_parts(tonumber(year), ORDER_MONTHS[(mon or ""):lower():sub(1, 3)],
-            tonumber(day), tonumber(hh), tonumber(mm), tonumber(ss), tz)
-    end
-    local y, mo, d, h2, m2, s2, tz2 =
-        s:match("^%s*(%d+)-(%d+)-(%d+)[Tt ](%d+):(%d+):(%d+)%s*([^%s]*)%s*$")
-    if y then
-        return order_epoch_from_parts(tonumber(y), tonumber(mo), tonumber(d),
-            tonumber(h2), tonumber(m2), tonumber(s2), tz2)
-    end
-    local y3, mo3, d3, h3, m3, tz3 =
-        s:match("^%s*(%d+)-(%d+)-(%d+)[Tt ](%d+):(%d+)%s*([^%s]*)%s*$")
-    if y3 then
-        return order_epoch_from_parts(tonumber(y3), tonumber(mo3), tonumber(d3), tonumber(h3), tonumber(m3), 0, tz3)
-    end
-    return nil
-end
 
 AlfaFeed._parse_published_epoch = parse_published_epoch
 
-local function random_seed_value()
-    local fh = io.open("/dev/urandom", "rb")
-    if fh then
-        local bytes = fh:read(4)
-        fh:close()
-        if bytes and #bytes == 4 then
-            return bytes:byte(1) * 16777216 + bytes:byte(2) * 65536
-                + bytes:byte(3) * 256 + bytes:byte(4)
-        end
-    end
-    return math.floor(os.time()) * 1000 + math.floor(os.clock() * 1000) % 1000
-end
-
 AlfaFeed._random_seed_value = random_seed_value
-
-local function contains(haystack, needle)
-    if not needle or needle == "" then return true end
-    return lower(haystack):find(lower(needle), 1, true) ~= nil
-end
-
-local function cleanSnippet(text, n)
-    if not text or text == "" then return "" end
-    text = text:gsub("<!%[CDATA%[", ""):gsub("%]%]>", "")
-    text = text:gsub("<script.-</script>", " ")
-    text = text:gsub("<style.-</style>", " ")
-    text = text:gsub("<[^>]+>", " ")
-    text = text:gsub("&nbsp;", " "):gsub("&amp;", "&"):gsub("&quot;", '"')
-    text = text:gsub("&#39;", "'"):gsub("&lt;", "<"):gsub("&gt;", ">")
-    text = text:gsub("[%z\1-\31\127]", " ")
-    text = text:gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
-    n = n or 160
-    if #text > n then text = text:sub(1, n):gsub("%s+%S*$", "") .. "…" end
-    return text
-end
-
-local function epubSnippet(path, n)
-    local snippet = ""
-    local ok = pcall(function()
-        local Reader = require("ffi/archiver").Reader
-        local reader = Reader:new()
-        if not reader:open(path) then return end
-        local first
-        for entry in reader:iterate() do
-            if entry.mode == "file" then
-                local lp = lower(entry.path)
-                if (lp:match("%.xhtml$") or lp:match("%.html?$")) and not lp:match("toc") and not lp:match("nav") then
-                    first = entry.path
-                    break
-                end
-            end
-        end
-        if first then
-            local content = reader:extractToMemory(first)
-            if content then snippet = cleanSnippet(content, n) end
-        end
-        reader:close()
-    end)
-    if not ok then return "" end
-    return snippet
-end
 
 local COVER_MAX_DIM = 1024
 
@@ -302,25 +128,6 @@ local function epubCoverImage(path)
     return cached
 end
 
-local function readSnippetFromFile(path, n)
-    local f = io.open(path, "r")
-    if not f then return "" end
-    local chunk = f:read(12000) or ""
-    f:close()
-    local lp = lower(path)
-    if lp:match("%.html?$") then
-        local body = chunk:match("<body[^>]*>(.*)") or chunk
-        return cleanSnippet(body, n)
-    end
-    if lp:match("%.epub$") then
-        return epubSnippet(path, n)
-    end
-    if lp:match("%.cbz$") or lp:match("%.pdf$") then
-        return ""
-    end
-    return cleanSnippet(chunk, n)
-end
-
 local function findSidecarImage(path)
     local base = path:gsub("%.[^%.]+$", "")
     for idx_, ext in ipairs({".jpg", ".jpeg", ".png", ".webp"}) do
@@ -333,11 +140,6 @@ local function findSidecarImage(path)
         if lfs.attributes(p, "mode") == "file" then return p end
     end
     return nil
-end
-
-local function ensureItemSnippet(item)
-    if item.snippet == nil then item.snippet = readSnippetFromFile(item.path, 220) end
-    return item.snippet
 end
 
 local function ensureItemCover(item)
@@ -1252,49 +1054,6 @@ function AlfaFeed:collectArticles(source_path, source_name)
         return lower(a.title) < lower(b.title)
     end)
     return items
-end
-
-local function arrange_random_no_adjacent(list, prev_source)
-    local groups, order = {}, {}
-    for _, item in ipairs(list or {}) do
-        local name = item.source or ""
-        if not groups[name] then
-            groups[name] = { items = {}, idx = 1 }
-            table.insert(order, name)
-        end
-        table.insert(groups[name].items, item)
-    end
-    for _, name in ipairs(order) do
-        local group = groups[name]
-        for i = #group.items, 2, -1 do
-            local j = math.random(i)
-            group.items[i], group.items[j] = group.items[j], group.items[i]
-        end
-    end
-    local result, prev = {}, prev_source
-    while #result < #(list or {}) do
-        local best_count, tied = -1, {}
-        for _, name in ipairs(order) do
-            local remaining = #groups[name].items - groups[name].idx + 1
-            if remaining > 0 and name ~= prev then
-                if remaining > best_count then
-                    best_count = remaining
-                    tied = { name }
-                elseif remaining == best_count then
-                    table.insert(tied, name)
-                end
-            end
-        end
-        if #tied == 0 then
-            tied = { prev }
-        end
-        local pick = tied[math.random(#tied)]
-        local group = groups[pick]
-        table.insert(result, group.items[group.idx])
-        group.idx = group.idx + 1
-        prev = pick
-    end
-    return result
 end
 
 function AlfaFeed:_clearRandomOrder()

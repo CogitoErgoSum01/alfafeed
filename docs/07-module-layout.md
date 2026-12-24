@@ -1,9 +1,11 @@
 # Module layout audit
 
-Status: audit and split plan only. No code moves in this phase. Every
-extraction phase below is a separate, independently mergeable change with
-the gates from issue #94 (busted + harness + luacheck + e2e/smoke) green
-before merge.
+Status: phase 0 audit; P1 (`util/*`) extracted. This doc is living: each
+phase updates its map rows here, and P9 aligns it fully to the shipped
+layout. Until then, rows for unextracted modules describe pre-split
+locations. Every extraction phase below is a separate, independently
+mergeable change with the gates from issue #94 (busted + harness +
+luacheck + e2e/smoke) green before merge.
 
 ## Basis
 
@@ -83,7 +85,9 @@ Two patterns already in the code point the way out and should be kept:
    instead of introducing `package.path` assumptions. Decide the
    `sync/*` path anchor in phase 7 (options: pass the plugin directory
    into `AlfaFeedSync:new{}` from `loadSyncPlugin`, or derive it from
-   `debug.getinfo` source of `sync.lua`). The audit does not decide it.
+   `debug.getinfo` source of    `sync.lua`). The audit does not decide it. (P1 shipped the chunk-path
+   variant for `util/*` in `main.lua`; the `sync/*` anchor remains a
+   phase 7 decision.)
 3. Move-only diffs: extraction phases relocate code without behavior
    changes. Any repair found along the way goes to its own issue, per
    the #94 scope. No user-visible strings, settings keys or on-disk
@@ -407,7 +411,7 @@ composes onto `AlfaFeedSync`; shared helpers (`runtime_require` 115-122,
 | Phase | Touch | Gate beyond the standard suite |
 |---|---|---|
 | P0 (this doc) | `docs/07-module-layout.md` only | doc review; busted+harness sanity (no code touched) |
-| P1 | `util/*` extraction, loader helper | busted spec (pure logic), zip/sandbox subdir verification |
+| P1 | `util/*` extraction, loader helper | busted spec (pure logic), zip/sandbox subdir verification — done: chunk-path `dofile` loader, `spec/util_spec.lua` |
 | P2 | `ui/*` (row, nav, settings_row, covers) | harness widget checks, emulator list/blog screenshot |
 | P3 | `screens/news.lua`, `screens/filters.lua` | e2e defaults incl. `filter_pagination`, emulator home/filters smoke |
 | P4 | `screens/settings.lua`, `screens/modals.lua` | emulator settings/storage/modals smoke |
