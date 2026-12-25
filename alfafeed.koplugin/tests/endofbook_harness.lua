@@ -1713,6 +1713,50 @@ check("empty blog view builds footer and No items state", function()
     return true
 end)
 
+check("article pager wraps at both ends via chevrons and swipes", function()
+    UIManager:reset()
+    local inst = new_instance(bfile)
+    inst.path = script_dir .. "/.."
+    local items = {}
+    for i = 1, 200 do items[i] = { title = "Item " .. i } end
+    inst:makeScreen("Pager", items)
+    local scr = inst.screen_widget
+    expect(scr.pages > 1, "pager fixture must span pages, pages=" .. tostring(scr.pages))
+    expect(scr.page == 1, "pager fixture must start on page 1, page=" .. tostring(scr.page))
+    local pager = scr.footer_widgets.pager
+    expect(pager[1].icon == "chevron.left" and pager[5].icon == "chevron.right", "pager chevrons missing")
+    pager[1].callback()
+    expect(scr.page == scr.pages, "prev chevron on page 1 did not wrap to last, page=" .. tostring(scr.page))
+    expect(scr.footer_widgets.pager[3].text == scr.pages .. " / " .. scr.pages,
+        "indicator after wrap-to-last mismatch: " .. tostring(scr.footer_widgets.pager[3].text))
+    scr.footer_widgets.pager[5].callback()
+    expect(scr.page == 1, "next chevron on last page did not wrap to first, page=" .. tostring(scr.page))
+    expect(scr.footer_widgets.pager[3].text == "1 / " .. scr.pages,
+        "indicator after wrap-to-first mismatch: " .. tostring(scr.footer_widgets.pager[3].text))
+    scr:onSwipe(nil, { direction = "east" })
+    expect(scr.page == scr.pages, "east swipe on page 1 did not wrap to last, page=" .. tostring(scr.page))
+    scr:onSwipe(nil, { direction = "west" })
+    expect(scr.page == 1, "west swipe on last page did not wrap to first, page=" .. tostring(scr.page))
+    scr:onSwipe(nil, { direction = "west" })
+    expect(scr.page == 2, "west swipe from middle did not advance by one, page=" .. tostring(scr.page))
+    scr:onSwipe(nil, { direction = "east" })
+    expect(scr.page == 1, "east swipe from middle did not retreat by one, page=" .. tostring(scr.page))
+    inst.view_mode = "blog"
+    inst:makeScreen("Pager", items)
+    scr = inst.screen_widget
+    scr.footer_widgets.pager[1].callback()
+    expect(scr.page == scr.pages, "blog prev chevron on page 1 did not wrap to last, page=" .. tostring(scr.page))
+    inst:makeScreen("Pager", { { title = "Only" } })
+    scr = inst.screen_widget
+    local built = scr[1]
+    scr.footer_widgets.pager[1].callback()
+    scr.footer_widgets.pager[5].callback()
+    scr:onSwipe(nil, { direction = "west" })
+    expect(scr.page == 1 and scr.pages == 1, "single page changed page")
+    expect(scr[1] == built, "single page pager rebuilt the screen")
+    return true
+end)
+
 check("screen header carries the plugin logo image widget", function()
     UIManager:reset()
     local inst = new_instance(bfile)
