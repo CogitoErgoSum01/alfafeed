@@ -24,11 +24,13 @@ local row_mod = dofile(plugin_dir .. "/../ui/row.lua")
 local nav = dofile(plugin_dir .. "/../ui/nav.lua")
 local covers = dofile(plugin_dir .. "/../ui/covers.lua")
 local snippets = dofile(plugin_dir .. "/../util/snippets.lua")
+local paging = dofile(plugin_dir .. "/../util/paging.lua")
 local Row = row_mod.Row
 local buildNavBar = nav.buildNavBar
 local iconBtn = nav.iconBtn
 local ensureItemCover = covers.ensureItemCover
 local ensureItemSnippet = snippets.ensureItemSnippet
+local wrap_page = paging.wrap_page
 
 local NewsScreen = InputContainer:extend{
     title = "",
@@ -216,7 +218,8 @@ end
 
 function NewsScreen:gotoPage(p)
     local pages = self.pages or 1
-    p = math.min(math.max(1, p), pages)
+    if pages <= 1 then return end
+    p = wrap_page(p, pages)
     if p == self.page then return end
     self.page = p
     self:build()

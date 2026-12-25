@@ -5,6 +5,14 @@ is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- Infinite pagination wrap-around in article lists: previous from the
+  first page goes to the last, next from the last page goes to the
+  first (chevrons and swipes); single-page lists are unchanged (#97).
+
 ## [1.0.0] - 2026-12-23
 
 First stable release. AlfaFeed is a single KOReader plugin for reading
